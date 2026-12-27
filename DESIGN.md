@@ -110,7 +110,7 @@ Round + monochrome (themed) variants included; notification icon matches.
   dark `#121212`; border 1dp (dark white 0.22, light black 0.10);
   specular rim white 0.45, 1.5dp, fading down the top edge; shadow 0.
 - Shapes: card 20dp, panel 24dp, dialog 20dp, nav/banner/buttons pill
-  999dp, nav indicator surface @0.92 pill.
+  999dp, nav indicator readable tint pill (dark tint Light / light tint Dark; surface@0.92 was invisible on Light, kit contrast rule). Header: glass panel inset 16dp, 56dp min, 20sp title — never edge-clipped. Scrollbars hidden. Ripples clipped to surface shape.
 - No recorded backdrop sibling exists in this Views layout and blurring
   a View blurs its own text, so there is no real backdrop blur; surfaces
   are translucent tint + border + rim (`GlassDrawable`, pure drawing,

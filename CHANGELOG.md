@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.3.3 — Final polish: header, smoothness, security (2026-12-27)
+
+### Fixed
+- Top header pill touched/clipped at both screen edges: now inset
+  16dp like content, 56dp min height, 20sp title, glass panel shape.
+- Project card name displays capitalised ("Pagebridge"); stored name
+  untouched.
+- Settings scrollbar bar overlapping cards: scrollbars hidden
+  app-wide, no layout shift.
+- Bottom-nav selected indicator invisible in Light: readable tint
+  both themes (kit contrast rule).
+- Home empty void: trust note card anchored at bottom.
+- Touch ripples clipped to cards/rows/buttons/nav shape.
+
+### Performance / smoothness
+- Settings storage sizes computed in background + cached (was walking
+  the whole rootfs/projects on the UI thread every render).
+- Glass drawable: cached geometry/shader, zero allocation in draw.
+
+### Security
+- Preview WebView locked to 127.0.0.1/localhost navigation; file-URL
+  access off, Safe Browsing on, still no JS bridge.
+- Share password cookie now Secure + HttpOnly + SameSite=Lax.
+- Audit checked OK: exported components (launcher only), FileProvider
+  (cache/updates only), cleartext localhost-only, allowBackup off,
+  updater digest/package/version verify, import traversal guards,
+  .env masking, guard proxy limits, never auto-share.
+
 ## v0.3.2 — Liquid Glass v3 glass-style + 18 UI errors fixed (2026-12-27)
 
 ### Added

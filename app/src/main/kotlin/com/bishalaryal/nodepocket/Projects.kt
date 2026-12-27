@@ -20,6 +20,21 @@ object ImportLogic {
     /** Folders never copied on import (recreated by Install packages / not needed). */
     fun skipDir(name: String): Boolean = name == "node_modules" || name == ".git"
 
+    /** Display-only capitalisation: all-lowercase names show capitalised;
+     *  stored name untouched. "pagebridge" -> "Pagebridge". */
+    fun displayName(name: String): String =
+        if (name.isNotEmpty() && name == name.lowercase() && name.first().isLetter())
+            name.replaceFirstChar { it.uppercaseChar() } else name
+
+    /** Preview WebView may only load the local dev server. */
+    fun isLocalPreviewUrl(url: String): Boolean {
+        val u = url.trim().lowercase()
+        return u.startsWith("http://127.0.0.1:") || u.startsWith("http://127.0.0.1/") ||
+            u == "http://127.0.0.1" || u.startsWith("http://localhost:") ||
+            u.startsWith("http://localhost/") || u == "http://localhost" ||
+            u.startsWith("about:blank")
+    }
+
     fun slug(name: String): String {
         val s = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
         return s.ifEmpty { "project" }

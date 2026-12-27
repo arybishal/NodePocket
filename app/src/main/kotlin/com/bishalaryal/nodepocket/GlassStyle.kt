@@ -108,42 +108,41 @@ class GlassDrawable(
         color = rimColor
     }
 
+    // Cached geometry/shader (v0.3.3 smoothness): zero allocation in draw.
+    private val rect = RectF()
+    private val borderRect = RectF()
+    private val rimRect = RectF()
+    private var rimShader: LinearGradient? = null
+    private var radius = 0f
+
+    override fun onBoundsChange(bounds: android.graphics.Rect) {
+        super.onBoundsChange(bounds)
+        rect.set(bounds.left.toFloat(), bounds.top.toFloat(),
+            bounds.right.toFloat(), bounds.bottom.toFloat())
+        radius = radiusPx.coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
+        val bi = density / 2f
+        borderRect.set(rect.left + bi, rect.top + bi, rect.right - bi, rect.bottom - bi)
+        val ri = 1.5f * density / 2f + density * 0.5f
+        rimRect.set(rect.left + ri, rect.top + ri, rect.right - ri, rect.bottom - ri)
+        rimShader = if (android.graphics.Color.alpha(rimColor) > 0 && rect.height() > 0)
+            LinearGradient(0f, rect.top, 0f, rect.top + rect.height() * 0.4f,
+                rimColor, android.graphics.Color.argb(0, 255, 255, 255),
+                Shader.TileMode.CLAMP)
+        else null
+    }
+
     override fun draw(canvas: Canvas) {
-        val b = bounds
-        if (b.width() <= 0 || b.height() <= 0) return
-        val rect = RectF(
-            b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat()
-        )
-        val r = radiusPx.coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
-        canvas.drawRoundRect(rect, r, r, fillPaint)
+        if (rect.width() <= 0 || rect.height() <= 0) return
+        canvas.drawRoundRect(rect, radius, radius, fillPaint)
         if (borderColor != null) {
-            val inset = density / 2f
-            canvas.drawRoundRect(
-                RectF(rect.left + inset, rect.top + inset,
-                    rect.right - inset, rect.bottom - inset),
-                (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f),
-                borderPaint
-            )
+            val r = (radius - density / 2f).coerceAtLeast(0f)
+            canvas.drawRoundRect(borderRect, r, r, borderPaint)
         }
-        // Specular rim: bright at the top edge, fading by 40% height.
-        val rimAlpha = android.graphics.Color.alpha(rimColor)
-        if (rimAlpha > 0) {
-            val inset = 1.5f * density / 2f + density * 0.5f
-            val rimRect = RectF(
-                rect.left + inset, rect.top + inset,
-                rect.right - inset, rect.bottom - inset
-            )
-            rimPaint.shader = LinearGradient(
-                0f, rect.top, 0f, rect.top + rect.height() * 0.4f,
-                rimColor,
-                android.graphics.Color.argb(0, 255, 255, 255),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRoundRect(
-                rimRect,
-                (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f),
-                rimPaint
-            )
+        val shader = rimShader
+        if (shader != null) {
+            rimPaint.shader = shader
+            val r = (radius - (1.5f * density / 2f + density * 0.5f)).coerceAtLeast(0f)
+            canvas.drawRoundRect(rimRect, r, r, rimPaint)
             rimPaint.shader = null
         }
     }

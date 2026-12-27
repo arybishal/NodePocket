@@ -171,7 +171,7 @@ class GuardProxy(
         if (ok) {
             val head = "HTTP/1.1 303 See Other\r\nLocation: /\r\n" +
                 "Set-Cookie: $COOKIE_NAME=$sessionToken; Path=/; HttpOnly; " +
-                "SameSite=Lax; Max-Age=86400\r\nContent-Length: 0\r\n" +
+                "SameSite=Lax; Secure; Max-Age=86400\r\nContent-Length: 0\r\n" +
                 "Connection: close\r\n\r\n"
             output.write(head.toByteArray(Charsets.US_ASCII)); output.flush()
         } else {

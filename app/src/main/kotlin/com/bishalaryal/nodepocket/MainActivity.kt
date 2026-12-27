@@ -11,7 +11,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.webkit.WebResourceRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -96,10 +99,14 @@ object Ui {
     fun glassPrimaryColor(): Int = glassColor(GlassKind.PRIMARY)
     fun glassQuietColor(): Int = glassColor(GlassKind.CHIP)
     fun glassChipColor(): Int = glassColor(GlassKind.CHIP)
-    fun glassIndicatorColor(): Int = Color.argb(
-        GlassLogic.alphaByte(
-            if (glassEnabled) GlassLogic.PANEL_ALPHA else GlassLogic.GLASS_OFF_ALPHA),
-        Color.red(glassBase()), Color.green(glassBase()), Color.blue(glassBase()))
+    // Selected-tab indicator must read against the nav surface in BOTH
+    // themes (v0.3.2: #FAFAFA@0.92 over #FAFAFA@0.62 was invisible in
+    // Light). Kit contrast rule wins over the surface tint here:
+    // dark tint on light, light tint on dark, same pill shape/border.
+    fun glassIndicatorColor(): Int = if (dark)
+        Color.argb(GlassLogic.alphaByte(0.20f), 255, 255, 255)
+    else
+        Color.argb(GlassLogic.alphaByte(0.12f), 0, 0, 0)
 
     fun apply(darkTheme: Boolean) {
         dark = darkTheme
@@ -203,7 +210,11 @@ class MainActivity : Activity() {
             this@MainActivity.headerView = this
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(16), dp(2))
+            minimumHeight = dp(56)
+            setPadding(dp(8), dp(4), dp(16), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(16), dp(8), dp(16), dp(4)) }
         }
         backBtn = TextView(this).apply {
             text = "‹"
@@ -216,7 +227,7 @@ class MainActivity : Activity() {
         }
         titleView = TextView(this).apply {
             text = "NodePocket"
-            textSize = 18f
+            textSize = 20f
             setTextColor(Ui.TEXT)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
@@ -426,6 +437,7 @@ class MainActivity : Activity() {
                 textSize = 11f
                 gravity = Gravity.CENTER
             })
+            foreground = clippedRipple(999)
             setOnClickListener { onClick() }
         }
 
@@ -448,6 +460,17 @@ class MainActivity : Activity() {
         resources.displayMetrics.density
     )
 
+    /** Touch ripple clipped to the surface shape (no stray circles). */
+    private fun clippedRipple(radius: Int): RippleDrawable {
+        val mask = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = dp(radius).toFloat()
+        }
+        val tint = if (Ui.dark) Color.argb(40, 255, 255, 255)
+            else Color.argb(36, 0, 0, 0)
+        return RippleDrawable(ColorStateList.valueOf(tint), null, mask)
+    }
+
     private fun text(s: String, size: Float = 15f, color: Int = Ui.TEXT, bold: Boolean = false) =
         TextView(this).apply {
             text = s
@@ -463,6 +486,7 @@ class MainActivity : Activity() {
             if (panel) Ui.glassPanelColor() else Ui.glassCardColor(),
             if (panel) 24 else 20)
         setPadding(dp(16), dp(14), dp(16), dp(14))
+        foreground = clippedRipple(if (panel) 24 else 20)
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(12) }
@@ -479,6 +503,7 @@ class MainActivity : Activity() {
             isEnabled = enabled
             stateListAnimator = null
             elevation = 0f
+            foreground = clippedRipple(999)
             minHeight = dp(50)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -497,6 +522,7 @@ class MainActivity : Activity() {
             isEnabled = enabled
             stateListAnimator = null
             elevation = 0f
+            foreground = clippedRipple(999)
             minHeight = dp(50)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -517,6 +543,9 @@ class MainActivity : Activity() {
         return ScrollView(this).apply {
             setBackgroundColor(Ui.BG)
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             addView(col, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -524,9 +553,7 @@ class MainActivity : Activity() {
 
 
     /** Header-only display name: stored project name is never changed. */
-    private fun displayName(name: String): String =
-        if (name.isNotEmpty() && name == name.lowercase() && name.first().isLetter())
-            name.replaceFirstChar { it.uppercaseChar() } else name
+    private fun displayName(name: String): String = ImportLogic.displayName(name)
 
     // ------------------------------------------------------ in-app banner
     // System toasts cannot be themed (grey text, tiny icon), so every
@@ -610,7 +637,8 @@ class MainActivity : Activity() {
         }
         if (content != null) {
             val scroll = ScrollView(this).apply {
-                isVerticalScrollBarEnabled = true
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(12) }
@@ -896,7 +924,7 @@ class MainActivity : Activity() {
         // GONE (not INVISIBLE) so root titles align with the 16dp content grid.
         backBtn.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
         headerView.setPadding(
-            if (stack.isEmpty()) dp(16) else dp(8), dp(6), dp(16), dp(2))
+            if (stack.isEmpty()) dp(16) else dp(8), dp(4), dp(16), dp(4))
         val showNav = current == Screen.HOME || current == Screen.SETTINGS
         bottomNav.visibility = if (showNav) View.VISIBLE else View.GONE
         navDivider.visibility = bottomNav.visibility
@@ -994,7 +1022,7 @@ class MainActivity : Activity() {
             for (p in projects) {
                 val (status, color) = projectStatus(p)
                 val c = card()
-                c.addView(text(p.name, 16f, Ui.TEXT, bold = true))
+                c.addView(text(displayName(p.name), 16f, Ui.TEXT, bold = true))
                 c.addView(spacer(2))
                 c.addView(text(
                     status + " · " + when {
@@ -1020,14 +1048,21 @@ class MainActivity : Activity() {
             ))
         }
 
+        // Flexible space: trust note sits at the bottom instead of a
+        // large empty void under it (v0.3.2 screenshot).
+        addView(View(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+        })
         addView(spacer(12))
-        addView(text("Only run code you trust", 14f, Ui.TEXT, bold = true))
-        addView(spacer(2))
-        addView(text(
+        val trust = card()
+        trust.addView(text("Only run code you trust", 14f, Ui.TEXT, bold = true))
+        trust.addView(spacer(2))
+        trust.addView(text(
             "NodePocket runs project code on your phone with the app's own permissions. " +
                 "The Linux layer (PRoot) is a compatibility tool, not a security sandbox.",
             13f, Ui.MUTED
         ))
+        addView(trust)
     }
 
     private fun openProject(p: Project) {
@@ -1874,8 +1909,26 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            settings.allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            settings.allowUniversalAccessFromFileURLs = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webViewClient = WebViewClient()
+            settings.safeBrowsingEnabled = true
+            webViewClient = object : WebViewClient() {
+                // Preview is localhost-only: project pages cannot navigate
+                // the WebView to external sites (v0.3.3 security audit).
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?, request: WebResourceRequest?
+                ): Boolean {
+                    val url = request?.url?.toString() ?: return true
+                    return !ImportLogic.isLocalPreviewUrl(url)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?, url: String?
+                ): Boolean = url == null || !ImportLogic.isLocalPreviewUrl(url)
+            }
             // No JavaScript bridge to Android APIs, by design.
             loadUrl("http://127.0.0.1:${Runtime.serverPort}/")
         }
@@ -1908,6 +1961,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = dp(12) }
             background = glassBackground(Ui.glassChipColor(), 14)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         logTextView = text(LogStore.text().ifEmpty { "No logs yet." }, 12f, Ui.TEXT)
@@ -1929,7 +1984,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(52)
             setPadding(dp(2), dp(11), dp(2), dp(11))
-            if (onClick != null) setOnClickListener { onClick() }
+            if (onClick != null) {
+                foreground = clippedRipple(14)
+                setOnClickListener { onClick() }
+            }
         }
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1967,10 +2025,32 @@ class MainActivity : Activity() {
         col.addView(c)
     }
 
+    // Storage sizes walk thousands of files: never on the UI thread
+    // (v0.3.2 jank). Cached; computed once in background, then re-render.
+    private var cachedEnvMb: Long? = null
+    private var cachedProjMb: Long? = null
+    private var sizesComputing = false
+
     private fun settingsScreen(): View = scrollPage {
-        val envMb = Runtime.dirSize(Runtime.rootfs(this@MainActivity)) / (1024 * 1024)
         val projects = ProjectStore.list(this@MainActivity)
-        val projMb = projects.sumOf { Runtime.dirSize(it.dir) } / (1024 * 1024)
+        if ((cachedEnvMb == null || cachedProjMb == null) && !sizesComputing) {
+            sizesComputing = true
+            thread {
+                val env = try {
+                    Runtime.dirSize(Runtime.rootfs(this@MainActivity)) / (1024 * 1024)
+                } catch (e: Exception) { 0L }
+                val proj = try {
+                    ProjectStore.list(this@MainActivity)
+                        .sumOf { Runtime.dirSize(it.dir) } / (1024 * 1024)
+                } catch (e: Exception) { 0L }
+                runOnUiThread {
+                    cachedEnvMb = env; cachedProjMb = proj; sizesComputing = false
+                    if (current == Screen.SETTINGS) render()
+                }
+            }
+        }
+        val envMb = cachedEnvMb
+        val projMb = cachedProjMb
 
         settingsSection(this, "GENERAL") {
             settingsRow(this, "Appearance", "Theme: ${themeLabel()}") {
@@ -2009,7 +2089,7 @@ class MainActivity : Activity() {
                 if (Runtime.isSetupDone(this@MainActivity))
                     "Node ${Runtime.nodeVersion(this@MainActivity) ?: "?"} · npm " +
                         "${Runtime.npmVersion(this@MainActivity) ?: "?"} · " +
-                        "Alpine ${Runtime.ALPINE_VERSION} · $envMb MB"
+                        "Alpine ${Runtime.ALPINE_VERSION} · " + (envMb?.let { "$it MB" } ?: "…")
                 else "Not set up yet")
             settingsRow(this, "Verify environment", "Runs node -v and npm -v again") {
                 if (!Runtime.isSetupDone(this@MainActivity)) {
@@ -2032,7 +2112,8 @@ class MainActivity : Activity() {
                 }
             }
             settingsRow(this, "Project storage",
-                "${projects.size} project${if (projects.size == 1) "" else "s"} · $projMb MB",
+                "${projects.size} project${if (projects.size == 1) "" else "s"} · " +
+                    (projMb?.let { "$it MB" } ?: "…"),
                 divider = false)
         }
         settingsSection(this, "MORE") {
@@ -2208,7 +2289,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = dp(8) }
             background = glassBackground(Ui.glassChipColor(), 14)
-            isVerticalScrollBarEnabled = true
+            isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
             addView(featureCol, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT))
