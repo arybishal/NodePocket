@@ -37,8 +37,17 @@ hard-coded per-screen colours.
   (secondary), small trust note at the bottom.
 - Project: status card, one contextual primary action
   (Install packages → Run server → Stop server), secondary rows
-  (Preview when running, Files, Logs, Rename, Delete), package-updates
-  card auto-shown when npm updates exist.
+  (Preview + Share publicly when running, Files, Logs, Rename, Delete),
+  package-updates card auto-shown when npm updates exist.
+- Public sharing (v0.3.0): explanation dialog before every share (anyone
+  with the link, phone+internet stay on, link changes, free tunnel no
+  uptime promise, battery/data, optional password). Sharing card: link
+  (selectable), QR (always black on white with quiet zone, both themes —
+  scanning needs contrast), Copy/Share, visitor requests + last-5 log,
+  Stop sharing as the card's primary action. Download/start states show
+  progress + Cancel; errors are plain-language cards, never fake links.
+  Notification title becomes "… — sharing publicly" with Stop sharing +
+  Stop server actions.
 - Files: breadcrumb, folder/file rows with sizes, node_modules hidden by
   default. Code: mono editor, wrap toggle, Save, .env masked until revealed.
 - Preview: slim URL bar + Refresh, website fills the rest.

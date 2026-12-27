@@ -18,7 +18,10 @@ common errors behind plain language.
 4. **Run server** — real Node.js process on `127.0.0.1`, foreground-service
    notification with Stop.
 5. **Preview** — your website in an in-app WebView.
-6. **Stop** — kills the process tree and verifies the port is free.
+6. **Share publicly** (optional) — creates a public link anyone can open
+   from any country/phone/network, with optional password, QR code and a
+   visitor log. Stop sharing any time; stopping the server stops sharing.
+7. **Stop** — kills the process tree and verifies the port is free.
 
 ## Status
 
@@ -26,8 +29,36 @@ v0.1.0 (proof-of-concept) was **verified on a real phone**: setup, Express
 install, Run, Preview and API reply all passed. v0.2.0 adds folder import,
 multiple projects, files/code view+edit, auto-shown app and npm package
 updates, a new icon, and a complete minimalist redesign with
-Light/Dark/System themes. ZIP import/export and more templates are planned
+Light/Dark/System themes. v0.3.0 adds **public link sharing** (below) and
+hardens the app updater. ZIP import/export and more templates are planned
 next.
+
+## Public link sharing (zero budget)
+
+While a server is running, **Share publicly** creates a link like
+`https://random-words.trycloudflare.com` that anyone can open in a browser
+from anywhere — the visitor installs nothing. How it works, honestly:
+
+- Your phone is behind NAT, so there is no direct public IP. Instead the
+  app opens an outbound **tunnel** to a free relay; visitor requests travel
+  back down the tunnel to the Node server on your phone.
+- The relay is **Cloudflare Quick Tunnel** (free, no account, no domain).
+  We run no server and pay nothing — zero budget. That also means the
+  relay is a third-party free service: it can change or stop, the link is
+  new every time you share, and there is **no uptime guarantee**. For
+  testing and sharing, **not production hosting**.
+- The tunnel tool (`cloudflared`, Apache-2.0) is **not in the APK**. It
+  downloads once (~38 MB) the first time you share, from Cloudflare's
+  official GitHub release, pinned version + SHA-256 verified.
+- Between tunnel and your app sits NodePocket's **guard proxy**: optional
+  visitor password, visitor request log, rate/size limits (25 MB uploads,
+  32 concurrent visitors). WebSocket upgrades pass through.
+- Sharing only starts when you tap it, never by itself. Your phone and
+  internet must stay on; sharing uses battery and data. Stop sharing, or
+  stop the server, and the link dies.
+- The tunnel provider sits behind a small interface in code
+  (`TunnelProvider` in `Sharing.kt`) so the relay can be swapped if the
+  free service changes.
 
 Requirements: Android 9+ (API 28), **arm64-v8a** phone. Setup needs internet
 (roughly 40–60 MB download, about 200 MB storage — estimates) and about
@@ -36,7 +67,9 @@ Requirements: Android 9+ (API 28), **arm64-v8a** phone. Setup needs internet
 ## Honest limits
 
 - For learning, building and testing — **not production hosting**. The
-  server listens only on `127.0.0.1` (this phone).
+  server listens only on `127.0.0.1` (this phone) until you explicitly
+  share it publicly; a shared link dies with your phone/internet and has
+  no uptime guarantee.
 - Not every npm package works on Android, especially packages with native
   binaries or install scripts that expect desktop Linux.
 - **Only run code you trust.** Project code runs with the app's own

@@ -155,6 +155,10 @@ object Runtime {
         return pb
     }
 
+    /** Start a long-running guest process (server, tunnel). Caller owns it. */
+    fun startGuestProcess(ctx: Context, guestCmd: String): java.lang.Process =
+        prootCommand(ctx, guestCmd, workDir = "/root").start()
+
     /** Run a guest command to completion, streaming lines to the log. */
     fun runGuest(
         ctx: Context, guestCmd: String, workDir: String = "/root",
@@ -179,7 +183,7 @@ object Runtime {
         return proc.exitValue() to out.toList()
     }
 
-    private fun pidOf(proc: java.lang.Process): Int = try {
+    fun pidOf(proc: java.lang.Process): Int = try {
         val f = proc.javaClass.getDeclaredField("pid")
         f.isAccessible = true
         f.getInt(proc)
@@ -621,6 +625,7 @@ object Runtime {
     } catch (e: Exception) { false }
 
     fun stopServer(ctx: Context) {
+        Sharing.onServerStopped() // sharing never outlives the server
         val pid = serverPid
         val port = serverPort
         thread {
@@ -650,6 +655,7 @@ object Runtime {
             serverState = ServerState.STOPPED
             LogStore.add("Server was not running anymore; status corrected to Stopped")
         }
+        Sharing.reconcile()
     }
 
     // --------------------------------------------------------- Error words

@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -19,7 +20,10 @@ import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.text.InputType
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.ImageView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -109,7 +113,10 @@ class MainActivity : Activity() {
     private var setupError: PlainError? = null
     private var lastSetupStep = "Preparing…"
     private var lastSetupPct = 0
-    private var updateCheckedThisOpen = false
+    private var lastUpdateCheckMs = 0L
+    private var updateCheckRunning = false
+    private var updateCardShowing = false
+    private var updateCardShownFor: String? = null
 
     private var currentProjectId: String? = null
     private var filesRelPath = ""
@@ -209,6 +216,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Runtime.reconcile()
+        // singleTop: reopening a live activity runs onResume, not onCreate.
+        // Checking only in onCreate is why v0.1.0 missed the v0.2.0 card.
+        backgroundUpdateCheck()
         if (current != Screen.PREVIEW && current != Screen.SETUP && current != Screen.CODE) render()
     }
 
@@ -392,7 +402,9 @@ class MainActivity : Activity() {
         Runtime.installRunning && Runtime.installProjectId == p.id ->
             "Installing packages…" to Ui.AMBER
         Runtime.serverProjectId == p.id && Runtime.serverState == ServerState.RUNNING ->
-            "● Running · http://127.0.0.1:${Runtime.serverPort}/" to Ui.GREEN
+            ("● Running · http://127.0.0.1:${Runtime.serverPort}/" +
+                if (Sharing.state == ShareState.SHARING && Sharing.projectId == p.id)
+                    " · sharing publicly" else "") to Ui.GREEN
         Runtime.serverProjectId == p.id && Runtime.serverState == ServerState.STARTING ->
             "Starting…" to Ui.AMBER
         Runtime.serverProjectId == p.id && Runtime.serverState == ServerState.ERROR ->
@@ -836,6 +848,9 @@ class MainActivity : Activity() {
             if (isThisRunning && Runtime.serverState == ServerState.RUNNING) {
                 addView(quietButton("Preview website") { navigate(Screen.PREVIEW) })
             }
+            if (isThisRunning && Runtime.serverState == ServerState.RUNNING) {
+                sharingCard(this, p)
+            }
             addView(quietButton("Files") {
                 filesRelPath = ""
                 navigate(Screen.FILES)
@@ -843,8 +858,13 @@ class MainActivity : Activity() {
             addView(quietButton("Logs") { navigate(Screen.LOGS) })
             addView(spacer(8))
             addView(text(
-                "The server listens only on this phone (127.0.0.1). " +
-                    "A notification keeps it running while you switch apps; it uses some battery.",
+                if (Sharing.state == ShareState.SHARING && Sharing.projectId == p.id)
+                    "Sharing publicly: anyone with the link can open this website " +
+                        "while your phone and internet stay on. It uses battery and data."
+                else
+                    "The server listens only on this phone (127.0.0.1) until you " +
+                        "share it publicly. A notification keeps it running while " +
+                        "you switch apps; it uses some battery.",
                 12f, Ui.MUTED
             ))
             addView(spacer(16))
@@ -872,6 +892,192 @@ class MainActivity : Activity() {
                 }
             })
         }
+    }
+
+    // ------------------------------------------------------- public sharing
+
+    private fun sharingCard(col: LinearLayout, p: Project) {
+        val mine = Sharing.projectId == p.id
+        when {
+            mine && Sharing.state == ShareState.SHARING && Sharing.link != null -> {
+                val link = Sharing.link!!
+                val c = card()
+                c.addView(text("● Sharing publicly", 15f, Ui.GREEN, bold = true))
+                c.addView(spacer(4))
+                c.addView(text(link, 14f, Ui.TEXT).apply { setTextIsSelectable(true) })
+                c.addView(spacer(4))
+                c.addView(text(
+                    "Anyone with this link can open your website from anywhere. " +
+                        "It works while this phone and internet stay on, and the " +
+                        "link changes every time you share." +
+                        if (Sharing.passwordProtected) " Password protection is on." else "",
+                    12f, Ui.MUTED
+                ))
+                Sharing.statusNote?.let {
+                    c.addView(spacer(4))
+                    c.addView(text(it, 12f, Ui.AMBER))
+                }
+                qrBitmap(link)?.let { bmp ->
+                    val iv = ImageView(this).apply {
+                        setImageBitmap(bmp)
+                        contentDescription = "QR code for the public link"
+                        layoutParams = LinearLayout.LayoutParams(dp(180), dp(180))
+                            .apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(12) }
+                    }
+                    c.addView(iv)
+                    c.addView(text("Scan to open on another phone", 11f, Ui.MUTED)
+                        .apply { gravity = Gravity.CENTER })
+                }
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(quietButton("Copy link") {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("NodePocket public link", link))
+                    Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { rightMargin = dp(8) }
+                })
+                row.addView(quietButton("Share link") {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, link)
+                    }
+                    startActivity(Intent.createChooser(intent, "Share public link"))
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                })
+                c.addView(row)
+                c.addView(spacer(8))
+                c.addView(text(
+                    "Visitor requests: ${Sharing.visitorCount}", 13f, Ui.TEXT, bold = true
+                ))
+                val log = Sharing.visitorLog.takeLast(5)
+                if (log.isEmpty()) {
+                    c.addView(text("No visitors yet.", 12f, Ui.MUTED))
+                } else {
+                    for (line in log) c.addView(text(line, 12f, Ui.MUTED).apply {
+                        typeface = Typeface.MONOSPACE
+                    })
+                }
+                c.addView(primaryButton("Stop sharing") { Sharing.stop() })
+                col.addView(c)
+            }
+            mine && Sharing.state == ShareState.DOWNLOADING -> {
+                val c = card()
+                c.addView(text("Preparing to share", 15f, Ui.TEXT, bold = true))
+                c.addView(spacer(4))
+                c.addView(text(
+                    (Sharing.statusNote ?: "Downloading the sharing tool…") +
+                        " ${Sharing.downloadPct}%",
+                    13f, Ui.MUTED
+                ))
+                c.addView(primaryButton("Cancel download") { Sharing.cancelDownload() })
+                col.addView(c)
+            }
+            mine && Sharing.state == ShareState.STARTING -> {
+                val c = card()
+                c.addView(text("Creating your public link…", 15f, Ui.TEXT, bold = true))
+                c.addView(spacer(4))
+                c.addView(text(
+                    Sharing.statusNote ?: "Connecting to the free tunnel service…",
+                    13f, Ui.MUTED
+                ))
+                c.addView(primaryButton("Cancel") { Sharing.stop() })
+                col.addView(c)
+            }
+            mine && Sharing.state == ShareState.ERROR && Sharing.error != null -> {
+                errorCard(Sharing.error!!, col, p)
+                col.addView(quietButton("Share publicly") { shareDialog(p) })
+            }
+            else -> {
+                col.addView(quietButton("Share publicly") { shareDialog(p) })
+            }
+        }
+    }
+
+    /** Explanation + optional password. Sharing only ever starts from here. */
+    private fun shareDialog(p: Project) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(4))
+        }
+        layout.addView(text(
+            "This creates a public link to your website. Anyone who has the " +
+                "link can open it from any country, phone or network — they " +
+                "install nothing.\n\n" +
+                "• Your phone and internet must stay on; the website lives on " +
+                "this phone.\n" +
+                "• The link is new every time you share.\n" +
+                "• It uses a free tunnel service (${Sharing.provider.displayName}): " +
+                "no account, no cost, but no uptime promise — for testing and " +
+                "sharing, not production hosting.\n" +
+                "• Sharing uses battery and data." +
+                if (!Sharing.provider.isToolReady(this))
+                    "\n• First time only: downloads the sharing tool " +
+                        "(${Sharing.provider.toolDownloadSize()}, checksum-verified)."
+                else "",
+            14f, Ui.TEXT
+        ))
+        val passwordInput = EditText(this).apply {
+            hint = "Password for visitors"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Ui.TEXT)
+            visibility = View.GONE
+        }
+        val usePassword = CheckBox(this).apply {
+            text = "Protect with a password"
+            textSize = 15f
+            setTextColor(Ui.TEXT)
+            setOnCheckedChangeListener { _, checked ->
+                passwordInput.visibility = if (checked) View.VISIBLE else View.GONE
+            }
+        }
+        layout.addView(spacer(8))
+        layout.addView(usePassword)
+        layout.addView(passwordInput)
+        val scroll = ScrollView(this).apply { addView(layout) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Share publicly?")
+            .setView(scroll)
+            .setPositiveButton("Start sharing", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val pw = if (usePassword.isChecked) passwordInput.text.toString() else null
+                if (usePassword.isChecked && pw.isNullOrEmpty()) {
+                    Toast.makeText(
+                        this, "Type a password, or turn password protection off",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                Sharing.start(this, p, pw)
+            }
+        }
+        dialog.show()
+    }
+
+    /** QR bitmap with quiet zone; always black on white for scanning. */
+    private fun qrBitmap(link: String): Bitmap? {
+        val modules = QrCode.encode(link) ?: return null
+        val quiet = 4
+        val scale = 8
+        val size = (modules.size + quiet * 2) * scale
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        for (y in modules.indices) for (x in modules.indices) {
+            if (modules[y][x]) {
+                for (dy in 0 until scale) for (dx in 0 until scale) {
+                    bmp.setPixel((x + quiet) * scale + dx, (y + quiet) * scale + dy, Color.BLACK)
+                }
+            }
+        }
+        return bmp
     }
 
     private fun renameProject(p: Project) {
@@ -947,6 +1153,11 @@ class MainActivity : Activity() {
                 val intent = Intent(this, ServerService::class.java)
                     .putExtra(ServerService.EXTRA_PORT, Runtime.serverPort)
                     .putExtra(ServerService.EXTRA_PROJECT, Runtime.serverProjectName ?: "")
+                    .putExtra(
+                        ServerService.EXTRA_SHARING,
+                        Sharing.state == ShareState.SHARING
+                    )
+                    .putExtra(ServerService.EXTRA_LINK, Sharing.link ?: "")
                 try {
                     if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent)
                     else startService(intent)
@@ -1335,7 +1546,9 @@ class MainActivity : Activity() {
                 "• libandroid-shmem 0.7 (BSD-3-Clause)\n" +
                 "• Alpine Linux ${Runtime.ALPINE_VERSION} (downloaded at setup, checksum-verified)\n" +
                 "• Node.js and npm (MIT, installed by Alpine at setup)\n" +
-                "• Express template dependency (MIT, installed by npm)\n\n" +
+                "• Express template dependency (MIT, installed by npm)\n" +
+                "• cloudflared ${CloudflareQuickTunnel.VERSION} (Apache-2.0, " +
+                "downloaded only when you first share publicly, checksum-verified)\n\n" +
                 "Full notices are in THIRD_PARTY_NOTICES.md in the source repository.\n\n" +
                 "Honest limits: this is for learning, building and testing — not production " +
                 "hosting. Not every npm package works on Android, especially packages with " +
@@ -1347,20 +1560,46 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- updater
 
+    /**
+     * Silent update check on open AND resume. Throttled to once per
+     * 15 minutes after a successful check, but a failed check (offline,
+     * GitHub rate limit) retries after 2 minutes. Never shows the same
+     * card twice in one session, never stacks dialogs.
+     */
     private fun backgroundUpdateCheck() {
-        if (updateCheckedThisOpen) return
-        updateCheckedThisOpen = true
+        val now = System.currentTimeMillis()
+        if (updateCheckRunning || updateCardShowing) return
+        if (now - lastUpdateCheckMs < updateCheckIntervalMs) return
+        updateCheckRunning = true
         thread {
-            val info = Updater.check(this) // silent; null offline / no release / skipped
-            if (info != null) runOnUiThread {
-                if (!isFinishing && !isDestroyed) showUpdateCard(info)
+            val result = Updater.checkDetailed(this)
+            updateCheckRunning = false
+            lastUpdateCheckMs = System.currentTimeMillis()
+            updateCheckIntervalMs = when (result) {
+                is UpdateCheck.Failed -> 2 * 60 * 1000L
+                else -> 15 * 60 * 1000L
+            }
+            if (result is UpdateCheck.Available &&
+                result.info.version != updateCardShownFor
+            ) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && !updateCardShowing) {
+                        updateCardShownFor = result.info.version
+                        showUpdateCard(result.info)
+                    }
+                }
             }
         }
     }
 
+    private var updateCheckIntervalMs = 0L
+
     /** Fixed-size frosted card (theme-matched) with swipeable feature list. */
     private fun showUpdateCard(info: UpdateInfo) {
+        if (updateCardShowing) return
+        updateCardShowing = true
         val dialog = Dialog(this)
+        dialog.setOnDismissListener { updateCardShowing = false }
         var index = 0
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

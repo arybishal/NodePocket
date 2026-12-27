@@ -52,6 +52,23 @@ PRoot upstream: https://github.com/proot-me/proot (GPL-2.0).
 Alpine minirootfs SHA-256, pinned in code and verified before extraction:
 `4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de`
 
+## Downloaded on first public share (not in the APK)
+
+| Component | Version | Licence | Source |
+|---|---|---|---|
+| cloudflared (Cloudflare Tunnel client, linux-arm64) | 2026.12.2 | Apache-2.0 | https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64 |
+
+Downloaded only when the user first taps **Share publicly** (38,129,246
+bytes), pinned in code and SHA-256 verified before install; a mismatch is
+deleted and refused. Pinned SHA-256:
+`4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947`
+(matches the digest published with the official GitHub release asset;
+verified by the maintainer 2026-12-27). It runs inside the Alpine guest
+as a separate program. The Cloudflare Quick Tunnel **service** it connects
+to is a free third-party relay governed by Cloudflare's terms; NodePocket
+runs no relay server. Quick Tunnels are for testing/development, have no
+uptime guarantee, and links change on every start.
+
 ## Installed by the user through npm
 
 The Express template depends on Express (MIT) and its dependencies, fetched

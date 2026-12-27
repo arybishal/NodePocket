@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.3.0 — public link sharing (2026-12-27)
+
+Bishal's order: a project hosted on the phone should be shareable by one
+link that anyone can open from anywhere, zero budget, open source. Plan:
+`NodePocket-PUBLIC-LINK-PLAN.md` (approved 2026-12-27).
+
+### Added
+- **Share publicly**: while a server runs, one tap (after an explanation
+  dialog) creates a public `https://*.trycloudflare.com` link via a free
+  Cloudflare Quick Tunnel — no account, no domain, no router port, visitor
+  installs nothing. Copy / Share sheet / QR code, visitor request count +
+  last-5 log, Stop sharing. Notification shows "sharing publicly" with
+  Stop sharing + Stop server actions. Stopping the server stops sharing;
+  reopening never shows a dead link as live; sharing never auto-starts.
+- **Guard proxy** between tunnel and your app: optional visitor password
+  (session cookie, login rate limit), per-request gating, visitor log,
+  limits (25 MB request body, 32 concurrent, 600 requests/minute),
+  WebSocket upgrade passthrough, clean "sharing stopped" page.
+- **On-demand tunnel tool**: cloudflared 2026.12.2 (Apache-2.0) downloads
+  once on first share (~38 MB, progress + cancel + resume), pinned
+  SHA-256 verified before install, run inside the PRoot guest with an
+  empty config (no inherited named-tunnel config). Default protocol
+  first; on failure one automatic retry with `--protocol http2`, told
+  plainly. 30-second link timeout with plain error + log.
+- Tunnel provider behind a small `TunnelProvider` interface so the free
+  relay can be swapped if it changes. README/DESIGN/notices state the
+  honesty limits: third-party free relay, link changes every share, no
+  uptime guarantee, not production hosting.
+
+### Fixed
+- **App updater auto-show**: v0.1.0 did not show the v0.2.0 card on open.
+  Root cause: it only checked in `onCreate`; with `singleTop`, reopening
+  a live activity runs `onResume`, so no check happened, and failures
+  were silent with no retry. Now checks on open and resume (throttled:
+  15 min after success, 2 min after failure), logs every check result,
+  never stacks/duplicate-shows a card in one session, and prefers the
+  exact `NodePocket-vX.Y.Z.apk` asset. (Installed v0.1.0 cannot be
+  patched; it needs one manual update or Settings → App update.)
+
 ## v0.2.0 — import your own project + complete redesign (2026-12-27)
 
 Bishal's orders: open/view Node.js projects made elsewhere (folder import),

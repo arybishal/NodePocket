@@ -21,10 +21,25 @@ data class UpdateInfo(
     val releaseUrl: String
 )
 
+sealed class UpdateCheck {
+    data class Available(val info: UpdateInfo) : UpdateCheck()
+    object UpToDate : UpdateCheck()
+    object Skipped : UpdateCheck()
+    /** Network/GitHub failure: caller should retry sooner, not give up. */
+    data class Failed(val reason: String) : UpdateCheck()
+}
+
 /**
  * In-app updater against GitHub Releases (arybishal/NodePocket).
- * Background check on open is silent and never blocks offline use.
+ * Background check on open/resume is silent and never blocks offline use.
  * If the repo/release does not exist yet, checks fail gracefully.
+ *
+ * v0.1.0 lesson (2026-12-27): the installed v0.1.0 did not auto-show the
+ * v0.2.0 card. That build only checked in onCreate; with singleTop launch
+ * mode, reopening an app whose activity is still alive runs onResume, not
+ * onCreate, so no check happened at all. Failures were also silent and
+ * never retried. Now: check on resume too (throttled), log every result,
+ * retry failures sooner, and prefer the exact APK asset name.
  */
 object Updater {
     const val REPO = "arybishal/NodePocket"
@@ -44,48 +59,75 @@ object Updater {
             .getString("skipped-update", null)
 
     /**
-     * Returns UpdateInfo if a newer release exists, null otherwise.
-     * Never throws. Background checks respect a skipped version;
-     * a manual Settings check (force) ignores the skip.
+     * Full check result. Never throws. Background checks respect a skipped
+     * version; a manual Settings check (force) ignores the skip.
      */
-    fun check(ctx: Context, force: Boolean = false): UpdateInfo? {
+    fun checkDetailed(ctx: Context, force: Boolean = false): UpdateCheck {
         return try {
             val conn = URL(LATEST_API).openConnection() as HttpURLConnection
             conn.connectTimeout = 10000
             conn.readTimeout = 10000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("User-Agent", "NodePocket-Updater")
-            if (conn.responseCode != 200) { conn.disconnect(); return null }
+            val code = conn.responseCode
+            if (code != 200) {
+                conn.disconnect()
+                val reason = if (code == 403 || code == 429)
+                    "GitHub rate limit (HTTP $code)" else "GitHub HTTP $code"
+                LogStore.add("Update check failed: $reason")
+                return UpdateCheck.Failed(reason)
+            }
             val body = conn.inputStream.bufferedReader().readText()
             conn.disconnect()
             val json = JSONObject(body)
             val tag = json.optString("tag_name").removePrefix("v")
-            if (tag.isEmpty() || !isNewer(tag, currentVersion(ctx))) return null
-            if (!force && tag == skippedVersion(ctx)) return null
+            if (tag.isEmpty() || !isNewer(tag, currentVersion(ctx))) {
+                LogStore.add("Update check: up to date (${currentVersion(ctx)})")
+                return UpdateCheck.UpToDate
+            }
+            if (!force && tag == skippedVersion(ctx)) {
+                LogStore.add("Update check: v$tag available but skipped by user")
+                return UpdateCheck.Skipped
+            }
+            // Prefer the exact asset name; only then any .apk asset.
             var apkUrl = ""
+            var fallbackUrl = ""
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    if (a.optString("name") == "NodePocket-v$tag.apk" ||
-                        a.optString("name").endsWith(".apk")) {
+                    val name = a.optString("name")
+                    if (name == "NodePocket-v$tag.apk") {
                         apkUrl = a.optString("browser_download_url")
-                        break
+                    } else if (name.endsWith(".apk") && fallbackUrl.isEmpty()) {
+                        fallbackUrl = a.optString("browser_download_url")
                     }
                 }
             }
-            if (apkUrl.isEmpty()) return null
+            if (apkUrl.isEmpty()) apkUrl = fallbackUrl
+            if (apkUrl.isEmpty()) {
+                LogStore.add("Update check: v$tag has no APK asset")
+                return UpdateCheck.Failed("release has no APK")
+            }
             val notes = json.optString("body")
             val features = notes.lines()
                 .map { it.trim().removePrefix("-").removePrefix("*").trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("SHA") }
                 .take(12)
                 .ifEmpty { listOf("A new version of NodePocket is ready.") }
-            UpdateInfo(tag, features, apkUrl, json.optString("html_url"))
+            LogStore.add("Update check: v$tag available")
+            UpdateCheck.Available(
+                UpdateInfo(tag, features, apkUrl, json.optString("html_url"))
+            )
         } catch (e: Exception) {
-            null
+            LogStore.add("Update check failed: ${e.message ?: "no internet"}")
+            UpdateCheck.Failed(e.message ?: "no internet")
         }
     }
+
+    /** Returns UpdateInfo if a newer release exists, null otherwise. */
+    fun check(ctx: Context, force: Boolean = false): UpdateInfo? =
+        (checkDetailed(ctx, force) as? UpdateCheck.Available)?.info
 
     fun isNewer(remote: String, local: String): Boolean {
         val r = remote.split(".").map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
