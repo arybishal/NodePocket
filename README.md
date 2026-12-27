@@ -30,8 +30,10 @@ install, Run, Preview and API reply all passed. v0.2.0 adds folder import,
 multiple projects, files/code view+edit, auto-shown app and npm package
 updates, a new icon, and a complete minimalist redesign with
 Light/Dark/System themes. v0.3.0 adds **public link sharing** (below) and
-hardens the app updater. ZIP import/export and more templates are planned
-next.
+hardens the app updater. v0.3.1 fixes the update card itself (it could
+collapse to a one-line pill): proper card, scrollable what's-new list,
+in-app download with progress/cancel, checksum-verified before install.
+ZIP import/export and more templates are planned next.
 
 ## Public link sharing (zero budget)
 

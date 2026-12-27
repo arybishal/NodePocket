@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.3.1 — update card fix (2026-12-27)
+
+Bishal's report: the update still showed as one line/pill and could not be
+started from it; the next update must show a proper card, features visible
+by scrolling, in-app download, in-app update.
+
+### Fixed
+- **Update card collapsed to a one-line pill.** Root cause: the card set
+  layoutParams on its content view but never sized the Dialog window
+  (`dialog.window.setLayout(...)` was never called); a Dialog window does
+  not take its size from content layoutParams, so the window collapsed and
+  the buttons were unreachable. The window is now sized explicitly:
+  width min(92% of screen, 360dp), height min(80% of screen, 560dp).
+- **Card redesign**: title + version/size line, ALL what's-new features in
+  a vertical scroll list (bullets parsed whole from release notes, wrapped
+  lines joined, markdown cleaned — no more one-at-a-time swipe), fixed
+  footer that long notes can never push off-screen: **Download and
+  install**, Later, Skip this version. Same card from the background
+  check and Settings → App update.
+- **In-app download**: progress bar with % and MB, Cancel download, plain
+  error with Try again. Downloads go to a `.part` file first; a cancelled
+  or failed download never looks installable.
+- **Verified before install**: exact GitHub asset size, SHA-256 digest
+  when GitHub publishes one, and the archive must really be NodePocket at
+  the expected newer version — otherwise it is deleted and explained,
+  never installed.
+- **Install-permission flow**: if Android has not allowed NodePocket to
+  install updates yet, the card explains it, **Allow installs** opens the
+  right Android settings page, and **Install update** afterwards reuses
+  the verified download instead of downloading again.
+
+### Known limits
+- Install v0.3.1 manually once (the broken card in older versions cannot
+  fix itself). The fixed card proves itself at the next release after
+  v0.3.1 — static/host-verified only until then and Bishal's phone test.
+
 ## v0.3.0 — public link sharing (2026-12-27)
 
 Bishal's order: a project hosted on the phone should be shareable by one

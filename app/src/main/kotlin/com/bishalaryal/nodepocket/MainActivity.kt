@@ -14,7 +14,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebSettings
@@ -1594,75 +1593,228 @@ class MainActivity : Activity() {
 
     private var updateCheckIntervalMs = 0L
 
-    /** Fixed-size frosted card (theme-matched) with swipeable feature list. */
+    /**
+     * Update card (v0.3.1 redesign after Bishal's report): a real card with
+     * an explicitly sized Dialog window, ALL features in a vertical scroll
+     * list, and a fixed footer (Download and install / Later / Skip) that
+     * long release notes can never push off-screen. In-app download shows
+     * a progress bar with % and MB, can be cancelled, and errors offer a
+     * plain retry. Used by both the background check and Settings.
+     *
+     * Root cause of the old one-line pill: the previous card set
+     * layoutParams (320x440dp) on its content view but never called
+     * dialog.window.setLayout(...). A Dialog window is not sized by its
+     * content's layoutParams, so on Bishal's phone the window collapsed to
+     * a narrow strip and the buttons were unreachable.
+     */
     private fun showUpdateCard(info: UpdateInfo) {
         if (updateCardShowing) return
         updateCardShowing = true
         val dialog = Dialog(this)
-        dialog.setOnDismissListener { updateCardShowing = false }
-        var index = 0
+        var download: Updater.DownloadHandle? = null
+        dialog.setOnDismissListener {
+            updateCardShowing = false
+            download?.cancel()
+        }
+
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Ui.cardColor(), 20, Ui.BORDER)
             setPadding(dp(20), dp(20), dp(20), dp(16))
-            layoutParams = ViewGroup.LayoutParams(dp(320), dp(440))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
         }
-        col.addView(text("Update available", 17f, Ui.TEXT, bold = true))
-        col.addView(text("NodePocket ${info.version} is ready to install.", 13f, Ui.MUTED))
-        col.addView(spacer(12))
-        val feature = text("", 14f, Ui.TEXT).apply {
+        col.addView(text("Update available", 17f, Ui.TEXT, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        val sizeNote = if (info.apkSize > 0)
+            " · ${UpdateLogic.formatMb(info.apkSize)}" else ""
+        col.addView(text(
+            "NodePocket ${info.version} is ready to install$sizeNote.",
+            13f, Ui.MUTED
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        col.addView(text("What's new — scroll to read all", 12f, Ui.MUTED).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        })
+
+        // Scrollable feature list: takes the flexible middle space only.
+        val featureCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        for (feature in info.features) {
+            featureCol.addView(text("•  $feature", 14f, Ui.TEXT).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            })
+        }
+        val featureScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
-            gravity = Gravity.CENTER_VERTICAL
+            ).apply { topMargin = dp(8) }
+            background = rounded(Ui.SURFACE2, 12, Ui.BORDER)
+            isVerticalScrollBarEnabled = true
+            addView(featureCol, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val dots = text("", 11f, Ui.MUTED).apply { gravity = Gravity.CENTER }
-        fun showFeature() {
-            feature.text = info.features[index]
-            dots.text = info.features.indices.joinToString(" ") {
-                if (it == index) "●" else "○"
-            }
+        col.addView(featureScroll)
+
+        // Fixed footer: progress (hidden until downloading), primary, Later/Skip.
+        val progressBar = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            visibility = View.GONE
         }
-        var downX = 0f
-        feature.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> downX = ev.x
-                MotionEvent.ACTION_UP -> {
-                    val dx = ev.x - downX
-                    if (dx < -40 && index < info.features.size - 1) { index++; showFeature() }
-                    if (dx > 40 && index > 0) { index--; showFeature() }
-                }
-            }
-            true
+        val progressText = text("", 13f, Ui.MUTED).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+            visibility = View.GONE
         }
-        showFeature()
-        col.addView(feature)
-        col.addView(dots)
-        col.addView(text("Swipe to see what's new", 11f, Ui.MUTED).apply {
-            gravity = Gravity.CENTER
-        })
-        val progress = text("", 13f, Ui.MUTED)
-        col.addView(progress)
-        col.addView(primaryButton("Download and install") {
-            Updater.downloadAndInstall(this, info,
-                onProgress = { pct -> runOnUiThread { progress.text = "Downloading… $pct%" } },
-                onError = { msg -> runOnUiThread { progress.text = msg } })
-        })
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(quietButton("Later") { dialog.dismiss() }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { rightMargin = dp(8) }
-        })
-        row.addView(quietButton("Skip this version") {
+        col.addView(progressBar)
+        col.addView(progressText)
+
+        lateinit var primary: Button
+        lateinit var cancelBtn: Button
+        lateinit var laterBtn: Button
+        lateinit var skipBtn: Button
+
+        fun setBusy(busy: Boolean) {
+            primary.isEnabled = !busy
+            primary.setTextColor(if (busy) Ui.DISABLED_TEXT else Ui.ON_BLACK)
+            primary.background = rounded(
+                if (busy) Ui.DISABLED_BG else Ui.BLACK, 12)
+            laterBtn.isEnabled = !busy
+            skipBtn.isEnabled = !busy
+            cancelBtn.visibility = if (busy) View.VISIBLE else View.GONE
+        }
+
+        lateinit var startDownload: () -> Unit
+        startDownload = {
+            progressBar.visibility = View.VISIBLE
+            progressText.visibility = View.VISIBLE
+            progressBar.progress = 0
+            progressText.setTextColor(Ui.MUTED)
+            progressText.text = "Starting download…"
+            setBusy(true)
+            download = Updater.downloadAndInstall(this, info,
+                onProgress = { done, total ->
+                    runOnUiThread {
+                        progressBar.progress = UpdateLogic.percent(done, total)
+                        progressText.text = UpdateLogic.progressLine(done, total)
+                    }
+                },
+                onInstallerOpened = {
+                    runOnUiThread {
+                        setBusy(false)
+                        progressText.setTextColor(Ui.MUTED)
+                        progressText.text =
+                            "Installer opened. Tap Install there to finish updating."
+                        primary.text = "Download and install"
+                    }
+                },
+                onNeedPermission = {
+                    runOnUiThread {
+                        setBusy(false)
+                        progressText.setTextColor(Ui.MUTED)
+                        progressText.text = "Downloaded and verified. Android needs " +
+                            "your permission before NodePocket can install updates: " +
+                            "tap Allow installs, turn it on, come back and tap " +
+                            "Install update. The download is kept, so it will not " +
+                            "download again."
+                        primary.text = "Allow installs"
+                        primary.setOnClickListener {
+                            try {
+                                startActivity(Updater.installPermissionIntent(this))
+                            } catch (e: Exception) {
+                                progressText.setTextColor(Ui.RED)
+                                progressText.text = "Could not open Android settings. " +
+                                    "Open Settings → Apps → NodePocket → Install " +
+                                    "unknown apps, allow it, then tap Install update."
+                            }
+                            // Next tap installs (reusing the verified download).
+                            primary.text = "Install update"
+                            primary.setOnClickListener { startDownload() }
+                        }
+                    }
+                },
+                onCancelled = {
+                    runOnUiThread {
+                        setBusy(false)
+                        progressBar.progress = 0
+                        progressText.setTextColor(Ui.MUTED)
+                        progressText.text = "Download cancelled. Nothing was installed."
+                        primary.text = "Download and install"
+                    }
+                },
+                onError = { msg ->
+                    runOnUiThread {
+                        setBusy(false)
+                        progressText.setTextColor(Ui.RED)
+                        progressText.text = msg
+                        primary.text = "Try again"
+                    }
+                })
+        }
+        primary = primaryButton("Download and install") { startDownload() }
+        col.addView(primary)
+
+        cancelBtn = quietButton("Cancel download") { download?.cancel() }
+        cancelBtn.visibility = View.GONE
+        col.addView(cancelBtn)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        laterBtn = quietButton("Later") { dialog.dismiss() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { rightMargin = dp(8) }
+        }
+        skipBtn = quietButton("Skip this version") {
             Updater.skipVersion(this, info.version)
             dialog.dismiss()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(laterBtn)
+        row.addView(skipBtn)
         col.addView(row)
-        dialog.setContentView(col)
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        dialog.setContentView(col, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog.show()
+        // Explicit window size AFTER show(): this is the actual fix. The
+        // window must not depend on content layoutParams to size itself.
+        val metrics = resources.displayMetrics
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(
+                UpdateLogic.cardWidthPx(metrics.widthPixels, metrics.density),
+                UpdateLogic.cardHeightPx(metrics.heightPixels, metrics.density)
+            )
+            setGravity(Gravity.CENTER)
+            setDimAmount(0.55f)
+        }
     }
 
     companion object {

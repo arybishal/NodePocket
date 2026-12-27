@@ -52,6 +52,13 @@ hard-coded per-screen colours.
   default. Code: mono editor, wrap toggle, Save, .env masked until revealed.
 - Preview: slim URL bar + Refresh, website fills the rest.
 - Settings: minimalist grouped rows; crowded choices in dropdowns/dialogs.
+- Update card (v0.3.1): explicit Dialog window size — width min(92%
+  screen, 360dp), height min(80% screen, 560dp); never size a dialog by
+  content layoutParams alone (that collapsed the card to a one-line pill
+  on Bishal's phone). Frosted theme card, title + version/size, all
+  features in a vertical scroll list (flexible middle), fixed footer
+  (Download and install / Later / Skip this version) always visible.
+  Download shows progress bar + %/MB + Cancel; errors plain with retry.
 - Bottom nav: Projects / Settings on root screens only, never covering content.
 
 ## Navigation rules
