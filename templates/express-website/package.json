@@ -1,0 +1,12 @@
+{
+  "name": "my-express-website",
+  "version": "1.0.0",
+  "description": "My first Node.js website, made with NodePocket",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

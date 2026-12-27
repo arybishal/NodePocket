@@ -1,0 +1,24 @@
+# Signing secrets — never commit
+*.jks
+*.keystore
+key.properties
+keys/
+nodepocket-keys/
+
+# Build output
+build/
+*.apk
+*.idsig
+*.dex
+
+# Local config
+local.properties
+.gradle/
+
+# Bundled PRoot native libs: fetched reproducibly by scripts/fetch-proot.sh
+# (pinned + hash-verified; provenance in THIRD_PARTY_NOTICES.md), not committed.
+app/src/main/jniLibs/**/*.so
+
+# Editor/OS
+.idea/
+.DS_Store
