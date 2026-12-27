@@ -1,29 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Original NodePocket mark: pocket outline with a node motif. No text. -->
+<!-- Original NodePocket mark v0.3.2: bold pocket outline, one clear node
+     motif low inside the pocket. Simplified + thicker strokes so it stays
+     legible at toast/notification size (old side dots read as cat ears).
+     No text, no gradient, not the Node.js logo. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <!-- pocket body -->
     <path
-        android:pathData="M32,36 L32,64 Q32,78 46,78 L62,78 Q76,78 76,64 L76,36"
-        android:strokeColor="#111111" android:strokeWidth="6"
+        android:pathData="M30,34 L30,64 Q30,80 46,80 L62,80 Q78,80 78,64 L78,34"
+        android:strokeColor="#111111" android:strokeWidth="8"
         android:strokeLineCap="round" android:fillColor="#00000000" />
-    <!-- pocket opening curve -->
+    <!-- pocket opening, shallow curve -->
     <path
-        android:pathData="M32,36 Q54,47 76,36"
-        android:strokeColor="#111111" android:strokeWidth="6"
+        android:pathData="M30,34 Q54,44 78,34"
+        android:strokeColor="#111111" android:strokeWidth="8"
         android:strokeLineCap="round" android:fillColor="#00000000" />
-    <!-- node connecting lines -->
+    <!-- node link: vertical chain, no eye-like dot pair -->
     <path
-        android:pathData="M49,56 L41,48 M59,56 L67,48"
-        android:strokeColor="#111111" android:strokeWidth="4"
+        android:pathData="M54,54 L54,59"
+        android:strokeColor="#111111" android:strokeWidth="5"
         android:strokeLineCap="round" android:fillColor="#00000000" />
     <!-- main node -->
     <path android:fillColor="#111111"
-        android:pathData="M54,60 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0" />
-    <!-- side nodes -->
+        android:pathData="M54,67 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+    <!-- small node above -->
     <path android:fillColor="#111111"
-        android:pathData="M38,45 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
-    <path android:fillColor="#111111"
-        android:pathData="M70,45 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+        android:pathData="M54,49 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
 </vector>

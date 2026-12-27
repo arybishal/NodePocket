@@ -83,20 +83,20 @@ object ProjectStore {
         File(Runtime.stateDir(ctx), "project-meta").apply { mkdirs() }
     private fun metaFile(ctx: Context, id: String) = File(metaDir(ctx), "$id.txt")
 
-    fun list(ctx: Context): List<Project> {
+    fun list(ctx: Context): List<Project> = try {
         val root = projectsRoot(ctx)
-        return (root.listFiles() ?: emptyArray())
+        (root.listFiles() ?: emptyArray())
             .filter { it.isDirectory && !it.name.startsWith(".") }
-            .map { dir -> load(ctx, dir) }
+            .mapNotNull { dir -> try { load(ctx, dir) } catch (e: Exception) { null } }
             .sortedBy { it.name.lowercase() }
-    }
+    } catch (e: Exception) { emptyList() } // launch audit: never crash listing projects
 
     private fun load(ctx: Context, dir: File): Project {
         var name: String? = null
         var imported = false
         val meta = metaFile(ctx, dir.name)
         if (meta.exists()) {
-            meta.readLines().forEach { line ->
+            try { meta.readLines() } catch (e: Exception) { emptyList() }.forEach { line ->
                 when {
                     line.startsWith("name=") -> name = line.removePrefix("name=")
                     line == "imported=1" -> imported = true

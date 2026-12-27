@@ -71,3 +71,58 @@ hard-coded per-screen colours.
 Original adaptive icon: white background, black pocket outline with a node
 motif (filled circle + connecting lines/dots), no text, no gradient.
 Round + monochrome (themed) variants included; notification icon matches.
+
+## Dialogs, banner, nav (v0.3.2 — 18-error fix)
+- **No platform AlertDialogs.** Every dialog is the app's own themed card:
+  `Ui.cardColor()` bg, 20dp radius, hairline border, title 17sp medium
+  `TEXT`, body 14.5sp `MUTED` (contrast ≥4.5:1 both themes), explicit
+  window width min(92% screen, 360dp), height wrap capped by an internal
+  scroll (~55% screen), dim 0.45. Buttons: primary full-width on top,
+  secondary row below, sentence case (Got it / Cancel), always visible.
+- Choice dialogs (Appearance): custom radio rows — ring + filled dot in
+  theme tokens, selected row on Surface-2 with border, whole row ≥52dp
+  tappable, selected state in content description.
+- **No system toasts.** Messages use the in-app themed banner (Surface-2
+  card, `TEXT`, above bottom nav, auto-dismiss). System toast text/icon
+  cannot be themed.
+- Primary button text is always on-primary (white on black in Light,
+  black on white in Dark); disabled text darkened for contrast
+  (`#595959` Light / `#A3A3A3` Dark). Flat: no elevation/state animator.
+- Bottom nav: drawn vector icons (folder = Projects, gear = Settings)
+  above labels, tinted `TEXT` selected / `MUTED` unselected, ≥52dp targets.
+- Back: 48×48dp target, 34sp glyph. Project header capitalises an
+  all-lowercase name for display only; the stored name never changes.
+- Settings: grouped section cards (General / Environment / More) with
+  chevron `›` on tappable rows only; footer note + version anchored at
+  the bottom via flexible space — no empty void.
+- Icon v0.3.2: bolder pocket (8-unit strokes), vertical node chain
+  (small node linked to main node) — the old side-dot pair read as cat
+  ears/eyes at small size. Monochrome/notification: pocket + single node,
+  thick strokes.
+
+## Liquid Glass v3 glass-style (v0.3.2)
+- Source: Mr. Pattern's LiquidGlassKit v3.0.0 (FileSpace-verified tokens).
+  NodePocket is plain Views, so kit rule R0 Views equivalent applies:
+  **glass-style** with the SAME numeric values, never labelled true
+  refraction, no lighter values.
+- Tokens: SurfaceAlpha 0.62, Fallback 0.94, Card 0.96, Panel 0.92,
+  Chip 0.94, Dialog 0.97, Highlight 0.35; surface base light `#FAFAFA`,
+  dark `#121212`; border 1dp (dark white 0.22, light black 0.10);
+  specular rim white 0.45, 1.5dp, fading down the top edge; shadow 0.
+- Shapes: card 20dp, panel 24dp, dialog 20dp, nav/banner/buttons pill
+  999dp, nav indicator surface @0.92 pill.
+- No recorded backdrop sibling exists in this Views layout and blurring
+  a View blurs its own text, so there is no real backdrop blur; surfaces
+  are translucent tint + border + rim (`GlassDrawable`, pure drawing,
+  safe before first frame). Never blur over WebView preview content.
+  API <31: surface tint falls back to 0.94. Glass off: tint 0.97, rim off.
+- Settings → Liquid Glass: kit switch (track 51×31, on `#30C453`@0.62,
+  thumb 27 white@0.94) + intensity slider 0.4–1.6 default 1.0
+  (fill `#0A84FF`); persisted, corrupt/NaN-safe. Intensity scales rim
+  strength (exact 0.45 at 1.0) and the blur-radius token.
+- Contrast with alpha composited over the theme background: Light text
+  ≥18.1:1, muted ≥5.5:1; Dark text ≥18.9:1, muted ≥7.5:1; primary
+  ≥15.5:1 — all above 4.5:1 in both themes.
+- Launch audit: cold-start init (log, reconcile, theme/glass prefs,
+  project list, updater check) is guarded with plain fallbacks; no
+  glass effect runs before the first frame.

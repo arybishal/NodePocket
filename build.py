@@ -19,8 +19,8 @@ BT = f"{SDK}/build-tools/35.0.0"
 JAVA_HOME = f"{HOME}/workspace/tools/jdk-17.0.21.1+2"
 KOTLINC = f"{HOME}/workspace/tools/kotlinc/bin/kotlinc"
 STDLIB = f"{HOME}/workspace/tools/kotlinc/lib/kotlin-stdlib.jar"
-VERSION_CODE = "4"
-VERSION_NAME = "0.3.1"
+VERSION_CODE = "5"
+VERSION_NAME = "0.3.2"
 OUT = f"{HOME}/workspace/NodePocket-v{VERSION_NAME}.apk"
 
 env = dict(os.environ, JAVA_HOME=JAVA_HOME, PATH=JAVA_HOME + "/bin:" + os.environ["PATH"])

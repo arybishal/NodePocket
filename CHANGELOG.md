@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.3.2 — Liquid Glass v3 glass-style + 18 UI errors fixed (2026-12-27)
+
+### Added
+- **Liquid Glass v3 glass-style** (Mr. Pattern's kit, exact tokens):
+  translucent tint + 1dp border + specular rim on cards, panels,
+  dialogs, bottom-nav pill, banner and buttons; Light/Dark/System.
+  Views equivalent — labelled glass-style, not true refraction.
+- Settings → Liquid Glass: on/off switch + intensity slider
+  (0.4–1.6), persisted safely.
+- **Launch audit**: cold start, theme/glass prefs (corrupt/NaN-safe),
+  project list and update check are guarded — no crash on app open.
+
+## v0.3.2 — 18 UI errors fixed (2026-12-27)
+
+Bishal's screenshots (imported-project dialog, Settings Appearance dialog)
+showed 18 UI errors; he ordered all 18 fixed in v0.3.2.
+
+### Fixed
+- **Dialogs ignored the app theme** (dark grey box, black title/body/
+  buttons in Light theme): every platform AlertDialog replaced with the
+  app's own themed dialog card — theme colours both modes, rounded 20dp,
+  explicit window width min(92% screen, 360dp), height capped with
+  internal scroll, gentler dim (0.45), sentence-case buttons
+  (Got it / Cancel) always visible. Covers trust, import progress/error,
+  share explanation, rename, delete, reset, unsaved changes, npm result,
+  package-update confirm.
+- **Appearance picker**: custom radio rows (ring + filled dot in theme
+  colours, selected row highlighted, whole row tappable) — selected state
+  was black-on-dark and invisible.
+- **Primary button text** audited: always on-primary (white on black in
+  Light, black on white in Dark), flat rendering; disabled text darkened
+  for contrast in both themes.
+- **System toasts replaced** with an in-app themed banner (readable text,
+  no tiny unclear icon) for import/save/copy/update/error messages.
+- **App icon simplified**: bolder pocket outline, vertical node chain
+  instead of the side-dot pair that read as cat ears at small size;
+  monochrome + notification icons thickened (pocket + single node).
+- **Project header**: all-lowercase names display capitalised (stored
+  name unchanged), larger title.
+- **Back button**: 48×48dp touch target, larger glyph.
+- **Bottom nav**: folder/gear icons above Projects/Settings labels,
+  selected state by colour + weight.
+- **Settings**: grouped section cards (General / Environment / More),
+  chevron on tappable rows only, footer anchored — no empty void.
+
 ## v0.3.1 — update card fix (2026-12-27)
 
 Bishal's report: the update still showed as one line/pill and could not be

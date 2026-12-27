@@ -1,18 +1,21 @@
 package com.bishalaryal.nodepocket
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -21,7 +24,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.text.InputType
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -30,7 +32,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -50,14 +51,55 @@ object Ui {
     var BLACK = Color.parseColor("#111111")
     var ON_BLACK = Color.parseColor("#FFFFFF")
     var DISABLED_BG = Color.parseColor("#F0F0F0")
-    var DISABLED_TEXT = Color.parseColor("#8A8A8A")
+    var DISABLED_TEXT = Color.parseColor("#595959")
     var GREEN = Color.parseColor("#15803D")
     var AMBER = Color.parseColor("#B45309")
     var RED = Color.parseColor("#B91C1C")
+    val GLASS_BLUE = Color.parseColor("#0A84FF") // kit slider fill
+    val GLASS_GREEN = Color.parseColor("#30C453") // kit switch on
 
     /** Frosted update-card colour, matched to the active theme. */
-    fun cardColor(): Int =
-        if (dark) Color.argb(242, 18, 18, 18) else Color.argb(242, 255, 255, 255)
+    fun cardColor(): Int = glassColor(GlassKind.DIALOG)
+
+    // Liquid Glass v3 glass-style (Views equivalent, exact kit tokens;
+    // see GlassStyle.kt + DESIGN.md). Surface base light #FAFAFA,
+    // dark #121212. Labelled glass-style, never true refraction.
+    var glassEnabled = true
+    var glassIntensity = 1.0f
+
+    private fun glassBase(): Int =
+        if (dark) Color.parseColor("#121212") else Color.parseColor("#FAFAFA")
+
+    fun glassColor(kind: GlassKind): Int {
+        val base = if (kind == GlassKind.PRIMARY) BLACK else glassBase()
+        val alpha = GlassLogic.alphaFor(
+            kind, glassEnabled, android.os.Build.VERSION.SDK_INT)
+        return Color.argb(
+            GlassLogic.alphaByte(alpha),
+            Color.red(base), Color.green(base), Color.blue(base))
+    }
+
+    fun glassBorderColor(): Int = if (dark)
+        Color.argb(GlassLogic.alphaByte(GlassLogic.BORDER_ALPHA_DARK), 255, 255, 255)
+    else
+        Color.argb(GlassLogic.alphaByte(GlassLogic.BORDER_ALPHA_LIGHT), 0, 0, 0)
+
+    fun glassRimColor(): Int = Color.argb(
+        GlassLogic.alphaByte(GlassLogic.rimAlpha(glassEnabled, glassIntensity)),
+        255, 255, 255)
+
+    fun glassCardColor(): Int = glassColor(GlassKind.CARD)
+    fun glassPanelColor(): Int = glassColor(GlassKind.PANEL)
+    fun glassDialogColor(): Int = glassColor(GlassKind.DIALOG)
+    fun glassNavColor(): Int = glassColor(GlassKind.SURFACE)
+    fun glassBannerColor(): Int = glassColor(GlassKind.PANEL)
+    fun glassPrimaryColor(): Int = glassColor(GlassKind.PRIMARY)
+    fun glassQuietColor(): Int = glassColor(GlassKind.CHIP)
+    fun glassChipColor(): Int = glassColor(GlassKind.CHIP)
+    fun glassIndicatorColor(): Int = Color.argb(
+        GlassLogic.alphaByte(
+            if (glassEnabled) GlassLogic.PANEL_ALPHA else GlassLogic.GLASS_OFF_ALPHA),
+        Color.red(glassBase()), Color.green(glassBase()), Color.blue(glassBase()))
 
     fun apply(darkTheme: Boolean) {
         dark = darkTheme
@@ -71,7 +113,7 @@ object Ui {
             BLACK = Color.parseColor("#FFFFFF")   // primary button bg in dark
             ON_BLACK = Color.parseColor("#000000") // primary button text in dark
             DISABLED_BG = Color.parseColor("#1F1F1F")
-            DISABLED_TEXT = Color.parseColor("#737373")
+            DISABLED_TEXT = Color.parseColor("#A3A3A3")
             GREEN = Color.parseColor("#4ADE80")
             AMBER = Color.parseColor("#FBBF24")
             RED = Color.parseColor("#F87171")
@@ -85,7 +127,7 @@ object Ui {
             BLACK = Color.parseColor("#111111")
             ON_BLACK = Color.parseColor("#FFFFFF")
             DISABLED_BG = Color.parseColor("#F0F0F0")
-            DISABLED_TEXT = Color.parseColor("#8A8A8A")
+            DISABLED_TEXT = Color.parseColor("#595959")
             GREEN = Color.parseColor("#15803D")
             AMBER = Color.parseColor("#B45309")
             RED = Color.parseColor("#B91C1C")
@@ -99,10 +141,14 @@ class MainActivity : Activity() {
 
     private lateinit var content: FrameLayout
     private lateinit var titleView: TextView
+    private lateinit var headerView: LinearLayout
     private lateinit var backBtn: TextView
     private lateinit var bottomNav: LinearLayout
     private lateinit var navDivider: View
-    private lateinit var rootView: LinearLayout
+    private lateinit var rootView: FrameLayout
+    private lateinit var banner: LinearLayout
+    private lateinit var bannerText: TextView
+    private var bannerToken = 0
     private val stack = ArrayList<Screen>()
     private var current: Screen = Screen.HOME
     private var webView: WebView? = null
@@ -135,26 +181,36 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        LogStore.init(this)
-        Runtime.reconcile()
-        applyTheme()
+        // Launch audit (Bishal: no error on app open): every init step is
+        // guarded with a plain fallback; glass is pure drawing, applied
+        // only through backgrounds after theme/prefs are safely loaded.
+        try { LogStore.init(this) } catch (e: Exception) { /* log is optional */ }
+        try { Runtime.reconcile() } catch (e: Exception) { /* state reconciles again on resume */ }
+        try { applyTheme() } catch (e: Exception) { Ui.apply(false) }
 
-        val root = LinearLayout(this).apply {
+        val root = FrameLayout(this).apply {
             this@MainActivity.rootView = this
-            orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.BG)
         }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        root.addView(column)
         val header = LinearLayout(this).apply {
+            this@MainActivity.headerView = this
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(6))
+            setPadding(dp(8), dp(6), dp(16), dp(2))
         }
         backBtn = TextView(this).apply {
             text = "‹"
-            textSize = 28f
+            textSize = 34f
             setTextColor(Ui.TEXT)
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(44))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener { goBack() }
             contentDescription = "Back"
         }
@@ -166,28 +222,33 @@ class MainActivity : Activity() {
         }
         header.addView(backBtn)
         header.addView(titleView)
-        root.addView(header)
+        column.addView(header)
 
         content = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
-        root.addView(content)
+        column.addView(content)
 
         bottomNav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Ui.BG)
-            setPadding(dp(16), dp(2), dp(16), dp(8))
+            background = glassBackground(Ui.glassNavColor(), 999)
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            minimumHeight = dp(56)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(16), dp(4), dp(16), dp(10)) }
         }
-        bottomNav.addView(navItem("Projects") { showRoot(Screen.HOME) })
-        bottomNav.addView(navItem("Settings") { showRoot(Screen.SETTINGS) })
+        bottomNav.addView(navItem("Projects", R.drawable.ic_nav_projects) { showRoot(Screen.HOME) })
+        bottomNav.addView(navItem("Settings", R.drawable.ic_nav_settings) { showRoot(Screen.SETTINGS) })
         navDivider = View(this).apply {
             setBackgroundColor(Ui.BORDER)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         }
-        root.addView(navDivider)
-        root.addView(bottomNav)
+        column.addView(navDivider)
+        column.addView(bottomNav)
+        root.addView(bannerView())
 
         root.setOnApplyWindowInsetsListener { v, insets ->
             v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
@@ -214,7 +275,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        Runtime.reconcile()
+        try { Runtime.reconcile() } catch (e: Exception) { /* never crash on reopen */ }
         // singleTop: reopening a live activity runs onResume, not onCreate.
         // Checking only in onCreate is why v0.1.0 missed the v0.2.0 card.
         backgroundUpdateCheck()
@@ -230,9 +291,33 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- theme
 
-    private fun themeMode(): String =
+    private fun themeMode(): String = try {
         getSharedPreferences("nodepocket", MODE_PRIVATE).getString("theme", "system")
-            ?: "system"
+            ?.takeIf { it == "light" || it == "dark" || it == "system" } ?: "system"
+    } catch (e: Exception) { "system" }
+
+    /** Glass prefs, corrupt/NaN-safe (launch audit). */
+    private fun loadGlassPrefs() {
+        try {
+            val prefs = getSharedPreferences("nodepocket", MODE_PRIVATE)
+            Ui.glassEnabled = prefs.getBoolean("glass_enabled", true)
+            Ui.glassIntensity = GlassLogic.parseIntensity(
+                prefs.getString("glass_intensity", null))
+        } catch (e: Exception) {
+            Ui.glassEnabled = true
+            Ui.glassIntensity = 1.0f
+        }
+    }
+
+    private fun saveGlassPrefs() {
+        try {
+            getSharedPreferences("nodepocket", MODE_PRIVATE).edit()
+                .putBoolean("glass_enabled", Ui.glassEnabled)
+                .putString("glass_intensity",
+                    GlassLogic.clampIntensity(Ui.glassIntensity).toString())
+                .apply()
+        } catch (e: Exception) { /* setting simply does not persist */ }
+    }
 
     private fun themeLabel(): String = when (themeMode()) {
         "light" -> "Light"; "dark" -> "Dark"; else -> "System"
@@ -247,6 +332,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyTheme() {
+        loadGlassPrefs()
         Ui.apply(isDarkTheme())
         window.statusBarColor = Ui.BG
         window.navigationBarColor = Ui.BG
@@ -286,13 +372,17 @@ class MainActivity : Activity() {
         if (current == Screen.CODE && codeEditor != null &&
             codeEditor!!.text.toString() != codeOriginal
         ) {
-            AlertDialog.Builder(this)
-                .setTitle("Unsaved changes")
-                .setMessage("Save your changes to $codeRelPath before leaving?")
-                .setPositiveButton("Save") { _, _ -> if (saveCode()) popBack() }
-                .setNegativeButton("Discard") { _, _ -> popBack() }
-                .setNeutralButton("Stay", null)
-                .show()
+            showThemedDialog(
+                "Unsaved changes",
+                message = "Save your changes to $codeRelPath before leaving?",
+                actions = listOf(
+                    DialogAction("Save", primary = true) { d ->
+                        d.dismiss(); if (saveCode()) popBack()
+                    },
+                    DialogAction("Discard") { d -> d.dismiss(); popBack() },
+                    DialogAction("Stay")
+                )
+            )
             return
         }
         if (current == Screen.FILES && filesRelPath.isNotEmpty()) {
@@ -317,13 +407,25 @@ class MainActivity : Activity() {
 
     // --------------------------------------------------------------- helpers
 
-    private fun navItem(label: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            textSize = 14f
+    private fun navItem(label: String, iconRes: Int, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            minimumHeight = dp(46)
+            setPadding(0, dp(4), 0, dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            contentDescription = label
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(iconRes)
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+                contentDescription = null
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+            })
             setOnClickListener { onClick() }
         }
 
@@ -334,6 +436,18 @@ class MainActivity : Activity() {
             if (stroke != null) setStroke(dp(1), stroke)
         }
 
+    /** Single glass-style surface slot (Liquid Glass v3 tokens):
+     *  translucent tint + 1dp border + specular rim, shadow 0.
+     *  Pure drawing, safe before the first frame on every API level. */
+    private fun glassBackground(
+        color: Int, radius: Int = 20, stroke: Int? = Ui.glassBorderColor(),
+        rim: Boolean = true
+    ): GlassDrawable = GlassDrawable(
+        color, dp(radius).toFloat(), stroke,
+        if (rim) Ui.glassRimColor() else Color.TRANSPARENT,
+        resources.displayMetrics.density
+    )
+
     private fun text(s: String, size: Float = 15f, color: Int = Ui.TEXT, bold: Boolean = false) =
         TextView(this).apply {
             text = s
@@ -343,9 +457,11 @@ class MainActivity : Activity() {
             setLineSpacing(0f, 1.3f)
         }
 
-    private fun card(): LinearLayout = LinearLayout(this).apply {
+    private fun card(panel: Boolean = false): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(Ui.SURFACE, 14, Ui.BORDER)
+        background = glassBackground(
+            if (panel) Ui.glassPanelColor() else Ui.glassCardColor(),
+            if (panel) 24 else 20)
         setPadding(dp(16), dp(14), dp(16), dp(14))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -359,8 +475,10 @@ class MainActivity : Activity() {
             textSize = 15f
             isAllCaps = false
             setTextColor(if (enabled) Ui.ON_BLACK else Ui.DISABLED_TEXT)
-            background = rounded(if (enabled) Ui.BLACK else Ui.DISABLED_BG, 12)
+            background = glassBackground(if (enabled) Ui.glassPrimaryColor() else Ui.DISABLED_BG, 999, null, rim = enabled)
             isEnabled = enabled
+            stateListAnimator = null
+            elevation = 0f
             minHeight = dp(50)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -375,8 +493,10 @@ class MainActivity : Activity() {
             textSize = 15f
             isAllCaps = false
             setTextColor(if (enabled) Ui.TEXT else Ui.DISABLED_TEXT)
-            background = rounded(if (enabled) Ui.SURFACE else Ui.DISABLED_BG, 12, Ui.BORDER)
+            background = glassBackground(if (enabled) Ui.glassQuietColor() else Ui.DISABLED_BG, 999, rim = enabled)
             isEnabled = enabled
+            stateListAnimator = null
+            elevation = 0f
             minHeight = dp(50)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -394,7 +514,348 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(4), dp(16), dp(24))
         }
         col.build()
-        return ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(col) }
+        return ScrollView(this).apply {
+            setBackgroundColor(Ui.BG)
+            isFillViewport = true
+            addView(col, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+
+    /** Header-only display name: stored project name is never changed. */
+    private fun displayName(name: String): String =
+        if (name.isNotEmpty() && name == name.lowercase() && name.first().isLetter())
+            name.replaceFirstChar { it.uppercaseChar() } else name
+
+    // ------------------------------------------------------ in-app banner
+    // System toasts cannot be themed (grey text, tiny icon), so every
+    // in-app message uses this themed banner instead (v0.3.2, error 12/13).
+
+    private fun bannerView(): LinearLayout {
+        bannerText = text("", 14f, Ui.TEXT)
+        banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassBackground(Ui.glassBannerColor(), 999)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            visibility = View.GONE
+            elevation = 0f
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ).apply { setMargins(dp(16), 0, dp(16), dp(16)) }
+            addView(bannerText.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        return banner
+    }
+
+    private fun showBanner(message: String, long: Boolean = false) {
+        bannerToken++
+        val token = bannerToken
+        bannerText.text = message
+        banner.background = glassBackground(Ui.glassBannerColor(), 999)
+        bannerText.setTextColor(Ui.TEXT)
+        val navVisible = current == Screen.HOME || current == Screen.SETTINGS
+        (banner.layoutParams as FrameLayout.LayoutParams).bottomMargin =
+            if (navVisible) dp(84) else dp(16)
+        banner.visibility = View.VISIBLE
+        banner.bringToFront()
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (token == bannerToken) banner.visibility = View.GONE
+        }, if (long) 4500L else 2600L)
+    }
+
+    // ------------------------------------------------------ themed dialog
+    // Every dialog uses this component (v0.3.2): platform AlertDialog
+    // ignored the app theme (dark grey box, black text in Light theme).
+    // One token system, rounded 20dp, explicit window size, gentle dim.
+
+    private class DialogAction(
+        val label: String,
+        val primary: Boolean = false,
+        val onClick: (Dialog) -> Unit = { it.dismiss() }
+    )
+
+    private fun showThemedDialog(
+        title: String,
+        message: String? = null,
+        content: View? = null,
+        actions: List<DialogAction>,
+        cancelable: Boolean = true,
+        contentMaxHeightDp: Int = 380
+    ): Dialog {
+        val dialog = Dialog(this)
+        dialog.setCancelable(cancelable)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = glassBackground(Ui.glassDialogColor(), 20)
+            setPadding(dp(20), dp(20), dp(20), dp(16))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        col.addView(text(title, 17f, Ui.TEXT, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        if (message != null) {
+            col.addView(text(message, 14.5f, Ui.MUTED).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            })
+        }
+        if (content != null) {
+            val scroll = ScrollView(this).apply {
+                isVerticalScrollBarEnabled = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12) }
+                addView(content, ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            // Cap tall content so the card never exceeds ~80% of the screen;
+            // the rest scrolls inside the card.
+            val maxPx = minOf(dp(contentMaxHeightDp),
+                (resources.displayMetrics.heightPixels * 0.55f).toInt())
+            scroll.post {
+                if (scroll.height > maxPx) {
+                    scroll.layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, maxPx
+                    ).apply { topMargin = dp(12) }
+                }
+            }
+            col.addView(scroll)
+        }
+        col.addView(spacer(8))
+        val primary = actions.firstOrNull { it.primary }
+        val rest = actions.filter { it !== primary }
+        if (primary != null) {
+            col.addView(primaryButton(primary.label) { primary.onClick(dialog) })
+        }
+        if (rest.size == 1) {
+            col.addView(quietButton(rest[0].label) { rest[0].onClick(dialog) })
+        } else if (rest.size > 1) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rest.forEachIndexed { i, action ->
+                row.addView(quietButton(action.label) { action.onClick(dialog) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { if (i < rest.size - 1) rightMargin = dp(8) }
+                })
+            }
+            col.addView(row)
+        }
+        dialog.setContentView(col, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dialog.show()
+        val metrics = resources.displayMetrics
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(
+                UpdateLogic.cardWidthPx(metrics.widthPixels, metrics.density),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setGravity(Gravity.CENTER)
+            setDimAmount(0.45f)
+        }
+        return dialog
+    }
+
+    /** Radio dot drawn from theme tokens: ring + filled centre when selected. */
+    private inner class RadioDot(private val selected: Boolean) : View(this@MainActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = minOf(width, height) / 2f - dp(2)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(2).toFloat()
+            paint.color = if (selected) Ui.TEXT else Ui.MUTED
+            canvas.drawCircle(cx, cy, r, paint)
+            if (selected) {
+                paint.style = Paint.Style.FILL
+                paint.color = Ui.TEXT
+                canvas.drawCircle(cx, cy, r * 0.45f, paint)
+            }
+        }
+    }
+
+    /** Themed single-choice dialog (Appearance picker): whole row tappable. */
+    private fun showChoiceDialog(
+        title: String, options: List<String>, selectedIndex: Int,
+        onPick: (Int) -> Unit
+    ) {
+        lateinit var dialog: Dialog
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        options.forEachIndexed { i, option ->
+            val selected = i == selectedIndex
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = glassBackground(
+                    if (selected) Ui.glassChipColor() else Ui.glassDialogColor(), 14,
+                    if (selected) Ui.glassBorderColor() else null)
+                isSelected = selected
+                contentDescription = option + if (selected) ", selected" else ""
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onPick(i)
+                }
+            }
+            row.addView(RadioDot(selected).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+            })
+            row.addView(text(option, 15.5f, Ui.TEXT, bold = selected).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { leftMargin = dp(12) }
+            })
+            col.addView(row)
+        }
+        dialog = showThemedDialog(
+            title, content = col,
+            actions = listOf(DialogAction("Cancel"))
+        )
+    }
+
+    /** Themed text input for dialogs (rename, share password). */
+    private fun themedInput(hintText: String, password: Boolean = false) = EditText(this).apply {
+        hint = hintText
+        setHintTextColor(Ui.MUTED)
+        setTextColor(Ui.TEXT)
+        textSize = 15.5f
+        background = glassBackground(Ui.glassChipColor(), 14)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        minHeight = dp(50)
+        if (password) inputType =
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    /** Kit GlassSwitch values: track 51x31 pill, on #30C453@0.62,
+     *  off neutral@0.34, thumb 27 white@0.94. Tap toggles. */
+    private inner class GlassSwitchView(
+        private var on: Boolean, private val onChange: (Boolean) -> Unit
+    ) : View(this@MainActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        init {
+            layoutParams = LinearLayout.LayoutParams(dp(51), dp(48))
+            contentDescription = "Liquid Glass"
+            setOnClickListener { on = !on; invalidate(); onChange(on) }
+        }
+        override fun onDraw(canvas: Canvas) {
+            val track = android.graphics.RectF(0f, dp(8).toFloat(),
+                dp(51).toFloat(), dp(39).toFloat())
+            paint.style = Paint.Style.FILL
+            paint.color = if (on) Color.argb(
+                GlassLogic.alphaByte(if (Ui.glassEnabled) 0.62f else 1f),
+                Color.red(Ui.GLASS_GREEN), Color.green(Ui.GLASS_GREEN), Color.blue(Ui.GLASS_GREEN))
+            else Color.argb(
+                GlassLogic.alphaByte(if (Ui.glassEnabled) 0.34f else 0.45f),
+                Color.red(Ui.MUTED), Color.green(Ui.MUTED), Color.blue(Ui.MUTED))
+            canvas.drawRoundRect(track, dp(16).toFloat(), dp(16).toFloat(), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1).toFloat()
+            paint.color = Color.argb(GlassLogic.alphaByte(0.45f), 255, 255, 255)
+            canvas.drawRoundRect(track, dp(16).toFloat(), dp(16).toFloat(), paint)
+            val cx = dp(2 + 13 + if (on) 20 else 0).toFloat()
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(
+                GlassLogic.alphaByte(if (Ui.glassEnabled) 0.94f else 1f), 255, 255, 255)
+            canvas.drawCircle(cx, dp(23).toFloat(), dp(13).toFloat(), paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.argb(GlassLogic.alphaByte(0.7f), 255, 255, 255)
+            canvas.drawCircle(cx, dp(23).toFloat(), dp(13).toFloat(), paint)
+        }
+    }
+
+    /** Kit GlassSlider values: 48dp tall, 6dp track, fill #0A84FF,
+     *  thumb 26 white. Tap + drag, value 0.4-1.6. */
+    private inner class GlassSliderView(
+        private var value: Float, private val onChange: (Float) -> Unit
+    ) : View(this@MainActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        init {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+            contentDescription = "Glass intensity"
+        }
+        private fun fraction(): Float =
+            (GlassLogic.clampIntensity(value) - 0.4f) / 1.2f
+        override fun onDraw(canvas: Canvas) {
+            val left = dp(13).toFloat(); val right = width - dp(13).toFloat()
+            val cy = height / 2f
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(GlassLogic.alphaByte(0.35f),
+                Color.red(Ui.MUTED), Color.green(Ui.MUTED), Color.blue(Ui.MUTED))
+            canvas.drawRoundRect(android.graphics.RectF(left, cy - dp(3), right, cy + dp(3)),
+                dp(3).toFloat(), dp(3).toFloat(), paint)
+            val x = left + (right - left) * fraction()
+            paint.color = Ui.GLASS_BLUE
+            canvas.drawRoundRect(android.graphics.RectF(left, cy - dp(3), x, cy + dp(3)),
+                dp(3).toFloat(), dp(3).toFloat(), paint)
+            paint.color = Color.WHITE
+            canvas.drawCircle(x, cy, dp(13).toFloat(), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1).toFloat()
+            paint.color = Ui.BORDER
+            canvas.drawCircle(x, cy, dp(13).toFloat(), paint)
+        }
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val left = dp(13).toFloat(); val right = width - dp(13).toFloat()
+                    val f = ((event.x - left) / (right - left)).coerceIn(0f, 1f)
+                    value = GlassLogic.clampIntensity(0.4f + f * 1.2f)
+                    invalidate(); onChange(value)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
+    private fun showGlassDialog() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+        }
+        row.addView(text("Liquid Glass", 15.5f, Ui.TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(GlassSwitchView(Ui.glassEnabled) { on ->
+            Ui.glassEnabled = on; saveGlassPrefs(); render()
+        })
+        col.addView(row)
+        val label = text(
+            "Intensity ${String.format("%.1f", Ui.glassIntensity)}", 14f, Ui.MUTED)
+        col.addView(label)
+        col.addView(GlassSliderView(Ui.glassIntensity) { v ->
+            Ui.glassIntensity = v; saveGlassPrefs()
+            label.text = "Intensity ${String.format("%.1f", v)}"
+            render()
+        })
+        col.addView(text(
+            "Glass-style surfaces (translucent tint + rim). This Views app " +
+                "does not do true refraction.", 13f, Ui.MUTED))
+        showThemedDialog(
+            "Liquid Glass", content = col,
+            actions = listOf(DialogAction("Done", primary = true))
+        )
     }
 
     private fun projectStatus(p: Project): Pair<String, Int> = when {
@@ -434,26 +895,41 @@ class MainActivity : Activity() {
     private fun render() {
         // GONE (not INVISIBLE) so root titles align with the 16dp content grid.
         backBtn.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
+        headerView.setPadding(
+            if (stack.isEmpty()) dp(16) else dp(8), dp(6), dp(16), dp(2))
         val showNav = current == Screen.HOME || current == Screen.SETTINGS
         bottomNav.visibility = if (showNav) View.VISIBLE else View.GONE
         navDivider.visibility = bottomNav.visibility
         rootView.setBackgroundColor(Ui.BG)
-        bottomNav.setBackgroundColor(Ui.BG)
-        navDivider.setBackgroundColor(Ui.BORDER)
+        bottomNav.background = glassBackground(Ui.glassNavColor(), 999)
+        navDivider.visibility = View.GONE
+        headerView.background = glassBackground(Ui.glassNavColor(), 24)
+        backBtn.background = if (stack.isEmpty()) null
+            else glassBackground(Ui.glassChipColor(), 999)
         titleView.setTextColor(Ui.TEXT)
         backBtn.setTextColor(Ui.TEXT)
         for (i in 0 until bottomNav.childCount) {
-            val item = bottomNav.getChildAt(i) as TextView
+            val item = bottomNav.getChildAt(i) as LinearLayout
             val active = (i == 0 && current == Screen.HOME) || (i == 1 && current == Screen.SETTINGS)
-            item.setTextColor(if (active) Ui.TEXT else Ui.MUTED)
-            item.typeface = Typeface.create(
+            val icon = item.getChildAt(0) as ImageView
+            val label = item.getChildAt(1) as TextView
+            icon.setColorFilter(if (active) Ui.TEXT else Ui.MUTED)
+            label.setTextColor(if (active) Ui.TEXT else Ui.MUTED)
+            label.typeface = Typeface.create(
                 if (active) "sans-serif-medium" else "sans-serif", Typeface.NORMAL
             )
+            item.isSelected = active
+            item.background = if (active)
+                glassBackground(Ui.glassIndicatorColor(), 999, null) else null
+            label.textSize = 11f
         }
+        // Keep the banner readable if the theme changed under it.
+        banner.background = glassBackground(Ui.glassBannerColor(), 999)
+        bannerText.setTextColor(Ui.TEXT)
         titleView.text = when (current) {
             Screen.HOME -> "NodePocket"
             Screen.SETUP -> "Set up Node.js"
-            Screen.PROJECT -> currentProject()?.name ?: "Project"
+            Screen.PROJECT -> currentProject()?.let { displayName(it.name) } ?: "Project"
             Screen.FILES -> "Files"
             Screen.CODE -> codeRelPath.substringAfterLast('/')
             Screen.PREVIEW -> "Preview"
@@ -560,15 +1036,13 @@ class MainActivity : Activity() {
         navigate(Screen.PROJECT)
         if (p.imported && !ProjectStore.trustShown(this, p.id)) {
             ProjectStore.markTrustShown(this, p.id)
-            AlertDialog.Builder(this)
-                .setTitle("Imported project")
-                .setMessage(
-                    "'${p.name}' was copied into NodePocket. Nothing runs until you " +
-                        "tap Install packages or Run. Only run code you trust — it runs " +
-                        "with this app's permissions."
-                )
-                .setPositiveButton("Got it", null)
-                .show()
+            showThemedDialog(
+                "Imported project",
+                message = "'${p.name}' was copied into NodePocket. Nothing runs until you " +
+                    "tap Install packages or Run. Only run code you trust — it runs " +
+                    "with this app's permissions.",
+                actions = listOf(DialogAction("Got it", primary = true))
+            )
         }
         maybeCheckOutdated(p)
     }
@@ -593,7 +1067,7 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQ_IMPORT_FOLDER)
         } catch (e: Exception) {
-            Toast.makeText(this, "No folder picker found on this phone", Toast.LENGTH_LONG).show()
+            showBanner("No folder picker found on this phone", long = true)
         }
     }
 
@@ -604,20 +1078,20 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         importCancelled = false
         val progressText = text("Copying project folder…", 15f, Ui.TEXT)
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Importing folder")
-            .setView(LinearLayout(this).apply {
+        val dialog = showThemedDialog(
+            "Importing folder",
+            content = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(24), dp(16), dp(24), dp(8))
                 addView(progressText)
+                addView(spacer(4))
                 addView(text(
                     "Copying into NodePocket. node_modules and .git are skipped.",
                     13f, Ui.MUTED
                 ))
-            })
-            .setNegativeButton("Cancel") { _, _ -> importCancelled = true }
-            .setCancelable(false)
-            .show()
+            },
+            actions = listOf(DialogAction("Cancel") { importCancelled = true }),
+            cancelable = false
+        )
         thread {
             try {
                 val result = Importer.importFolder(
@@ -630,23 +1104,21 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     dialog.dismiss()
-                    Toast.makeText(
-                        this,
+                    openProject(result.project)
+                    showBanner(
                         "Imported '${result.project.name}' (${result.fileCount} files" +
                             (if (result.skippedNodeModules)
                                 ", node_modules skipped — tap Install packages" else "") + ")",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    openProject(result.project)
+                        long = true
+                    )
                 }
             } catch (e: PlainError) {
                 runOnUiThread {
                     dialog.dismiss()
-                    AlertDialog.Builder(this)
-                        .setTitle(e.title)
-                        .setMessage(e.detail)
-                        .setPositiveButton("Close", null)
-                        .show()
+                    showThemedDialog(
+                        e.title, message = e.detail,
+                        actions = listOf(DialogAction("Close", primary = true))
+                    )
                     render()
                 }
             }
@@ -797,19 +1269,19 @@ class MainActivity : Activity() {
                 }
                 if (beyond.isNotEmpty()) {
                     uc.addView(quietButton("Update all to latest (may break things)") {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Update to latest?")
-                            .setMessage(
-                                beyond.joinToString("\n") {
-                                    "${it.name}: ${it.current} → ${it.latest}"
-                                } + "\n\nThese are outside your package.json ranges and " +
-                                    "may break your project. package.json will be changed."
+                        showThemedDialog(
+                            "Update to latest?",
+                            message = beyond.joinToString("\n") {
+                                "${it.name}: ${it.current} → ${it.latest}"
+                            } + "\n\nThese are outside your package.json ranges and " +
+                                "may break your project. package.json will be changed.",
+                            actions = listOf(
+                                DialogAction("Update to latest", primary = true) { d ->
+                                    d.dismiss(); doUpdatePackages(p, beyond.map { it.name })
+                                },
+                                DialogAction("Cancel")
                             )
-                            .setPositiveButton("Update to latest") { _, _ ->
-                                doUpdatePackages(p, beyond.map { it.name })
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
+                        )
                     })
                 }
                 addView(uc)
@@ -870,24 +1342,23 @@ class MainActivity : Activity() {
             addView(quietButton("Rename project") { renameProject(p) })
             addView(quietButton("Delete project", enabled = !isThisRunning) {
                 if (isThisRunning) {
-                    Toast.makeText(
-                        this@MainActivity, "Stop the server first", Toast.LENGTH_SHORT
-                    ).show()
+                    showBanner("Stop the server first")
                 } else {
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Delete '${p.name}'?")
-                        .setMessage(
-                            "The copy inside NodePocket will be deleted. " +
-                                "Your original folder on the phone is not touched."
+                    showThemedDialog(
+                        "Delete '${p.name}'?",
+                        message = "The copy inside NodePocket will be deleted. " +
+                            "Your original folder on the phone is not touched.",
+                        actions = listOf(
+                            DialogAction("Delete", primary = true) { d ->
+                                d.dismiss()
+                                thread {
+                                    ProjectStore.delete(this@MainActivity, p)
+                                    runOnUiThread { showRoot(Screen.HOME) }
+                                }
+                            },
+                            DialogAction("Cancel")
                         )
-                        .setPositiveButton("Delete") { _, _ ->
-                            thread {
-                                ProjectStore.delete(this@MainActivity, p)
-                                runOnUiThread { showRoot(Screen.HOME) }
-                            }
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    )
                 }
             })
         }
@@ -931,7 +1402,7 @@ class MainActivity : Activity() {
                 row.addView(quietButton("Copy link") {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("NodePocket public link", link))
-                    Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+                    showBanner("Link copied")
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -999,10 +1470,7 @@ class MainActivity : Activity() {
 
     /** Explanation + optional password. Sharing only ever starts from here. */
     private fun shareDialog(p: Project) {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(4))
-        }
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         layout.addView(text(
             "This creates a public link to your website. Anyone who has the " +
                 "link can open it from any country, phone or network — they " +
@@ -1018,47 +1486,64 @@ class MainActivity : Activity() {
                     "\n• First time only: downloads the sharing tool " +
                         "(${Sharing.provider.toolDownloadSize()}, checksum-verified)."
                 else "",
-            14f, Ui.TEXT
+            14.5f, Ui.MUTED
         ))
-        val passwordInput = EditText(this).apply {
-            hint = "Password for visitors"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(Ui.TEXT)
+        val passwordInput = themedInput("Password for visitors", password = true).apply {
             visibility = View.GONE
         }
-        val usePassword = CheckBox(this).apply {
-            text = "Protect with a password"
+        var usePassword = false
+        val checkBox = TextView(this).apply {
+            text = ""
             textSize = 15f
-            setTextColor(Ui.TEXT)
-            setOnCheckedChangeListener { _, checked ->
-                passwordInput.visibility = if (checked) View.VISIBLE else View.GONE
+            gravity = Gravity.CENTER
+            setTextColor(Ui.ON_BLACK)
+            background = rounded(Ui.cardColor(), 6, Ui.MUTED)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+        }
+        val checkRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            contentDescription = "Protect with a password"
+            addView(checkBox)
+            addView(text("Protect with a password", 15.5f, Ui.TEXT).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { leftMargin = dp(12) }
+            })
+            setOnClickListener {
+                usePassword = !usePassword
+                isSelected = usePassword
+                checkBox.text = if (usePassword) "✓" else ""
+                checkBox.background = if (usePassword) rounded(Ui.BLACK, 6)
+                    else rounded(Ui.cardColor(), 6, Ui.MUTED)
+                passwordInput.visibility = if (usePassword) View.VISIBLE else View.GONE
             }
         }
+        val shareError = text("", 13.5f, Ui.RED).apply { visibility = View.GONE }
         layout.addView(spacer(8))
-        layout.addView(usePassword)
+        layout.addView(checkRow)
         layout.addView(passwordInput)
-        val scroll = ScrollView(this).apply { addView(layout) }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Share publicly?")
-            .setView(scroll)
-            .setPositiveButton("Start sharing", null)
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val pw = if (usePassword.isChecked) passwordInput.text.toString() else null
-                if (usePassword.isChecked && pw.isNullOrEmpty()) {
-                    Toast.makeText(
-                        this, "Type a password, or turn password protection off",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                Sharing.start(this, p, pw)
-            }
-        }
-        dialog.show()
+        layout.addView(shareError)
+        showThemedDialog(
+            "Share publicly?",
+            content = layout,
+            actions = listOf(
+                DialogAction("Start sharing", primary = true) { d ->
+                    val pw = if (usePassword) passwordInput.text.toString() else null
+                    if (usePassword && pw.isNullOrEmpty()) {
+                        // Inline: a banner would hide behind this modal dialog.
+                        shareError.text =
+                            "Type a password, or turn password protection off."
+                        shareError.visibility = View.VISIBLE
+                        return@DialogAction
+                    }
+                    d.dismiss()
+                    Sharing.start(this, p, pw)
+                },
+                DialogAction("Cancel")
+            )
+        )
     }
 
     /** QR bitmap with quiet zone; always black on white for scanning. */
@@ -1080,23 +1565,24 @@ class MainActivity : Activity() {
     }
 
     private fun renameProject(p: Project) {
-        val input = EditText(this).apply {
+        val input = themedInput("Project name").apply {
             setText(p.name)
-            setTextColor(Ui.TEXT)
             setSelection(text.length)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Rename project")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    ProjectStore.saveMeta(this, p.copy(name = name))
-                    render()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        showThemedDialog(
+            "Rename project", content = input,
+            actions = listOf(
+                DialogAction("Save", primary = true) { d ->
+                    val name = input.text.toString().trim()
+                    d.dismiss()
+                    if (name.isNotEmpty()) {
+                        ProjectStore.saveMeta(this, p.copy(name = name))
+                        render()
+                    }
+                },
+                DialogAction("Cancel")
+            )
+        )
     }
 
     private fun doInstall(p: Project) {
@@ -1116,14 +1602,17 @@ class MainActivity : Activity() {
     private fun afterNpm(p: Project, err: PlainError?, okMsg: String) {
         runOnUiThread {
             if (err != null) {
-                AlertDialog.Builder(this)
-                    .setTitle(err.title)
-                    .setMessage(err.detail)
-                    .setPositiveButton("View logs") { _, _ -> navigate(Screen.LOGS) }
-                    .setNegativeButton("Close", null)
-                    .show()
+                showThemedDialog(
+                    err.title, message = err.detail,
+                    actions = listOf(
+                        DialogAction("View logs", primary = true) { d ->
+                            d.dismiss(); navigate(Screen.LOGS)
+                        },
+                        DialogAction("Close")
+                    )
+                )
             } else {
-                Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show()
+                showBanner(okMsg)
             }
             if (current == Screen.PROJECT) render()
         }
@@ -1321,7 +1810,7 @@ class MainActivity : Activity() {
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(primaryButton("Save") {
-            if (saveCode()) Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+            if (saveCode()) showBanner("Saved")
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { rightMargin = dp(8) }
@@ -1348,7 +1837,7 @@ class MainActivity : Activity() {
             LogStore.add("Saved $codeRelPath")
             true
         } catch (e: Exception) {
-            Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
+            showBanner("Could not save: ${e.message}", long = true)
             false
         }
     }
@@ -1405,7 +1894,7 @@ class MainActivity : Activity() {
         row.addView(quietButton("Copy log") {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("NodePocket log", LogStore.text()))
-            Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
+            showBanner("Log copied")
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { rightMargin = dp(8) }
@@ -1418,7 +1907,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = dp(12) }
-            background = rounded(Ui.SURFACE2, 12, Ui.BORDER)
+            background = glassBackground(Ui.glassChipColor(), 14)
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         logTextView = text(LogStore.text().ifEmpty { "No logs yet." }, 12f, Ui.TEXT)
@@ -1432,20 +1921,50 @@ class MainActivity : Activity() {
     // -------------------------------------------------------------- settings
 
     private fun settingsRow(
-        col: LinearLayout, title: String, sub: String, onClick: (() -> Unit)? = null
+        col: LinearLayout, title: String, sub: String,
+        divider: Boolean = true, onClick: (() -> Unit)? = null
     ) {
         val row = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(13), dp(4), dp(13))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            setPadding(dp(2), dp(11), dp(2), dp(11))
             if (onClick != null) setOnClickListener { onClick() }
         }
-        row.addView(text(title, 15f, Ui.TEXT))
-        if (sub.isNotEmpty()) row.addView(text(sub, 13f, Ui.MUTED))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        texts.addView(text(title, 15f, Ui.TEXT))
+        if (sub.isNotEmpty()) texts.addView(text(sub, 13f, Ui.MUTED))
+        row.addView(texts)
+        if (onClick != null) {
+            row.addView(text("›", 22f, Ui.MUTED).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(48))
+            })
+        }
         col.addView(row)
-        col.addView(View(this).apply {
+        if (divider) col.addView(View(this).apply {
             setBackgroundColor(Ui.BORDER)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
         })
+    }
+
+    private fun settingsSection(
+        col: LinearLayout, label: String, build: LinearLayout.() -> Unit
+    ) {
+        col.addView(text(label, 12f, Ui.MUTED, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(4); bottomMargin = dp(6) }
+        })
+        val c = card(panel = true)
+        c.setPadding(dp(16), dp(4), dp(8), dp(4))
+        c.build()
+        col.addView(c)
     }
 
     private fun settingsScreen(): View = scrollPage {
@@ -1453,85 +1972,110 @@ class MainActivity : Activity() {
         val projects = ProjectStore.list(this@MainActivity)
         val projMb = projects.sumOf { Runtime.dirSize(it.dir) } / (1024 * 1024)
 
-        settingsRow(this, "Appearance", "Theme: ${themeLabel()} · tap to change") {
-            val options = arrayOf("Light", "Dark", "System")
-            val currentIdx = when (themeMode()) {
-                "light" -> 0; "dark" -> 1; else -> 2
-            }
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("Appearance")
-                .setSingleChoiceItems(options, currentIdx) { dialog, which ->
+        settingsSection(this, "GENERAL") {
+            settingsRow(this, "Appearance", "Theme: ${themeLabel()}") {
+                val currentIdx = when (themeMode()) {
+                    "light" -> 0; "dark" -> 1; else -> 2
+                }
+                showChoiceDialog(
+                    "Appearance", listOf("Light", "Dark", "System"), currentIdx
+                ) { which ->
                     setThemeMode(arrayOf("light", "dark", "system")[which])
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        settingsRow(this, "App update",
-            "Version ${Updater.currentVersion(this@MainActivity)} · tap to check GitHub") {
-            Toast.makeText(this@MainActivity, "Checking for updates…", Toast.LENGTH_SHORT).show()
-            thread {
-                val info = Updater.check(this@MainActivity, force = true)
-                runOnUiThread {
-                    if (info != null) showUpdateCard(info)
-                    else Toast.makeText(
-                        this@MainActivity,
-                        "No update found (or no internet / no release yet)",
-                        Toast.LENGTH_LONG
-                    ).show()
                 }
             }
-        }
-        settingsRow(this, "Environment",
-            if (Runtime.isSetupDone(this@MainActivity))
-                "Node ${Runtime.nodeVersion(this@MainActivity) ?: "?"} · npm " +
-                    "${Runtime.npmVersion(this@MainActivity) ?: "?"} · Alpine ${Runtime.ALPINE_VERSION} · $envMb MB"
-            else "Not set up yet")
-        settingsRow(this, "Verify environment", "Runs node -v and npm -v again") {
-            if (!Runtime.isSetupDone(this@MainActivity)) {
-                Toast.makeText(this@MainActivity, "Set up Node.js first", Toast.LENGTH_SHORT).show()
-            } else thread {
-                try {
-                    val (code, out) = Runtime.runGuest(this@MainActivity, "node -v && npm -v")
+            settingsRow(this, "Liquid Glass",
+                if (Ui.glassEnabled)
+                    "On · intensity ${String.format("%.1f", Ui.glassIntensity)}"
+                else "Off") {
+                showGlassDialog()
+            }
+            settingsRow(this, "App update",
+                "Version ${Updater.currentVersion(this@MainActivity)} · check GitHub",
+                divider = false) {
+                showBanner("Checking for updates…")
+                thread {
+                    val info = Updater.check(this@MainActivity, force = true)
                     runOnUiThread {
-                        Toast.makeText(
-                            this@MainActivity,
-                            if (code == 0) "OK: ${out.joinToString(" · ")}" else "Test failed — see Logs",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        Toast.makeText(this@MainActivity, "Test failed — see Logs", Toast.LENGTH_LONG).show()
+                        if (info != null) showUpdateCard(info)
+                        else showBanner(
+                            "No update found (or no internet / no release yet)",
+                            long = true)
                     }
                 }
             }
         }
-        settingsRow(this, "Project storage",
-            "${projects.size} project${if (projects.size == 1) "" else "s"} · $projMb MB")
-        settingsRow(this, "Reset environment",
-            "Deletes Alpine + Node.js. Your project files stay.") {
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("Reset environment?")
-                .setMessage("Alpine Linux and Node.js will be deleted and setup will run again next time. Your project files are kept.")
-                .setPositiveButton("Reset") { _, _ ->
-                    thread {
-                        Runtime.resetEnvironment(this@MainActivity)
-                        runOnUiThread { showRoot(Screen.HOME) }
+        settingsSection(this, "ENVIRONMENT") {
+            settingsRow(this, "Node.js environment",
+                if (Runtime.isSetupDone(this@MainActivity))
+                    "Node ${Runtime.nodeVersion(this@MainActivity) ?: "?"} · npm " +
+                        "${Runtime.npmVersion(this@MainActivity) ?: "?"} · " +
+                        "Alpine ${Runtime.ALPINE_VERSION} · $envMb MB"
+                else "Not set up yet")
+            settingsRow(this, "Verify environment", "Runs node -v and npm -v again") {
+                if (!Runtime.isSetupDone(this@MainActivity)) {
+                    showBanner("Set up Node.js first")
+                } else thread {
+                    try {
+                        val (code, out) =
+                            Runtime.runGuest(this@MainActivity, "node -v && npm -v")
+                        runOnUiThread {
+                            showBanner(
+                                if (code == 0) "OK: ${out.joinToString(" · ")}"
+                                else "Test failed — see Logs",
+                                long = true)
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            showBanner("Test failed — see Logs", long = true)
+                        }
                     }
                 }
-                .setNegativeButton("Cancel", null)
-                .show()
+            }
+            settingsRow(this, "Project storage",
+                "${projects.size} project${if (projects.size == 1) "" else "s"} · $projMb MB",
+                divider = false)
         }
-        settingsRow(this, "About & licences", "Open source · GPL-3.0 · PRoot/Alpine/Node notices") {
-            navigate(Screen.ABOUT)
+        settingsSection(this, "MORE") {
+            settingsRow(this, "Reset environment",
+                "Deletes Alpine + Node.js. Your project files stay.") {
+                showThemedDialog(
+                    "Reset environment?",
+                    message = "Alpine Linux and Node.js will be deleted and setup " +
+                        "will run again next time. Your project files are kept.",
+                    actions = listOf(
+                        DialogAction("Reset", primary = true) { d ->
+                            d.dismiss()
+                            thread {
+                                Runtime.resetEnvironment(this@MainActivity)
+                                runOnUiThread { showRoot(Screen.HOME) }
+                            }
+                        },
+                        DialogAction("Cancel")
+                    )
+                )
+            }
+            settingsRow(this, "About & licences",
+                "Open source · GPL-3.0 · PRoot/Alpine/Node notices",
+                divider = false) {
+                navigate(Screen.ABOUT)
+            }
         }
-        addView(spacer(12))
+        // Flexible space pushes the footer to the bottom: no giant void,
+        // the note + version sit anchored above the bottom nav.
+        addView(View(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
         addView(text(
             "Uninstalling NodePocket deletes your projects unless you copy them out first. " +
                 "NodePocket has no account, no ads and no tracking.",
             13f, Ui.MUTED
         ))
+        addView(spacer(10))
+        addView(text(
+            "NodePocket ${Updater.currentVersion(this@MainActivity)} · open source",
+            12f, Ui.MUTED
+        ).apply { gravity = Gravity.CENTER })
     }
 
     private fun aboutScreen(): View = scrollPage {
@@ -1571,7 +2115,8 @@ class MainActivity : Activity() {
         if (now - lastUpdateCheckMs < updateCheckIntervalMs) return
         updateCheckRunning = true
         thread {
-            val result = Updater.checkDetailed(this)
+            val result = try { Updater.checkDetailed(this) }
+                catch (e: Exception) { UpdateCheck.Failed("check failed") }
             updateCheckRunning = false
             lastUpdateCheckMs = System.currentTimeMillis()
             updateCheckIntervalMs = when (result) {
@@ -1619,7 +2164,7 @@ class MainActivity : Activity() {
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Ui.cardColor(), 20, Ui.BORDER)
+            background = glassBackground(Ui.glassDialogColor(), 20)
             setPadding(dp(20), dp(20), dp(20), dp(16))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1662,7 +2207,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = dp(8) }
-            background = rounded(Ui.SURFACE2, 12, Ui.BORDER)
+            background = glassBackground(Ui.glassChipColor(), 14)
             isVerticalScrollBarEnabled = true
             addView(featureCol, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1698,8 +2243,9 @@ class MainActivity : Activity() {
         fun setBusy(busy: Boolean) {
             primary.isEnabled = !busy
             primary.setTextColor(if (busy) Ui.DISABLED_TEXT else Ui.ON_BLACK)
-            primary.background = rounded(
-                if (busy) Ui.DISABLED_BG else Ui.BLACK, 12)
+            primary.background = glassBackground(
+                if (busy) Ui.DISABLED_BG else Ui.glassPrimaryColor(), 999,
+                null, rim = !busy)
             laterBtn.isEnabled = !busy
             skipBtn.isEnabled = !busy
             cancelBtn.visibility = if (busy) View.VISIBLE else View.GONE
