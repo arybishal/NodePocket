@@ -11,7 +11,9 @@ common errors behind plain language.
 
 1. **Set up Node.js** — downloads a small Alpine Linux environment
    (checksum-verified), installs Node.js + npm inside it, tests them.
-2. **Create Express website** — a ready template project.
+2. **Create Express website** or **Import folder** — a ready template, or
+   your own Node.js project folder made somewhere else (copied in,
+   `node_modules` skipped). Open **Files** to view/edit code.
 3. **Install packages** — real `npm install`, streamed log.
 4. **Run server** — real Node.js process on `127.0.0.1`, foreground-service
    notification with Stop.
@@ -20,11 +22,12 @@ common errors behind plain language.
 
 ## Status
 
-v0.1.0 is a **proof-of-concept**: setup + one Express template + install +
-run/preview/stop + logs with plain-language errors + in-app updater.
-Editor, ZIP import/export, multiple projects and templates are planned next
-(see the plan in the project history). It is **not yet verified on a real
-phone** — that test is the gate for the full MVP.
+v0.1.0 (proof-of-concept) was **verified on a real phone**: setup, Express
+install, Run, Preview and API reply all passed. v0.2.0 adds folder import,
+multiple projects, files/code view+edit, auto-shown app and npm package
+updates, a new icon, and a complete minimalist redesign with
+Light/Dark/System themes. ZIP import/export and more templates are planned
+next.
 
 Requirements: Android 9+ (API 28), **arm64-v8a** phone. Setup needs internet
 (roughly 40–60 MB download, about 200 MB storage — estimates) and about

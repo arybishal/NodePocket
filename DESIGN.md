@@ -1,28 +1,57 @@
 # NodePocket design system (locked)
 
-Source: approved mockup v1 (8 screens, dark developer look), approved by
-Bishal 2026-12-27. Changes need Bishal's approval and an update here in the
-same change. Tokens live in code in `Ui` (MainActivity.kt); screens must use
-them, not hard-coded per-screen colours.
+Bishal orders 2026-12-27: complete minimalist redesign with Light, Dark and
+System themes (supersedes the dark mockup look and the brief white-only
+instruction). Changes need Bishal's approval and an update here in the same
+change. Tokens live in `Ui` (MainActivity.kt); screens must use them, never
+hard-coded per-screen colours.
 
 ## Tokens
-- Background `#0B0E11`, surface `#1A2027`, surface-2 `#242C34`, border `#262F38`
-- Text `#F2F5F3`, muted `#9AA7A0`
-- Primary green `#2FBF71`, light green `#4ADE80`, on-green `#07130C`
-- Warning amber `#FBBF24`, danger red `#F87171`
-- Solid flat colours only, no gradients (updater card: frosted translucent
-  surface per standing app rule)
-- Type: system sans (Inter-like), monospace only for logs/code
-- Scale: title 19sp medium, screen headline 20sp, body 15sp, secondary 13–14sp;
-  smaller/lighter, never oversized bold
-- Cards 16dp radius, buttons 14dp radius, 50dp min height, 16dp screen margins,
-  8dp spacing rhythm, 48dp touch targets
-- Status: grey = stopped/not set up, amber = working, green = running/ready,
-  red = error; colour always paired with a text label
+| Role | Light | Dark |
+|---|---|---|
+| Background | `#FFFFFF` | `#000000` |
+| Surface / card | `#FFFFFF` | `#0A0A0A` |
+| Surface-2 (logs, quiet fills) | `#F5F5F5` | `#171717` |
+| Border (hairline) | `#E5E5E5` | `#262626` |
+| Text | `#111111` | `#FFFFFF` |
+| Muted | `#666666` | `#A3A3A3` |
+| Primary button | black bg, white text | white bg, black text |
+| Secondary button | white bg, hairline border, black text | black bg, hairline border, white text |
+| Disabled | `#F0F0F0` bg, `#8A8A8A` text | `#1F1F1F` bg, `#737373` text |
+| Accents (small only) | green `#15803D`, amber `#B45309`, red `#B91C1C` | green `#4ADE80`, amber `#FBBF24`, red `#F87171` |
+
+- Solid flat colours only, no gradients, no coloured surfaces, no emoji icons.
+- Status colour is a small accent (dot/text) always paired with a text label.
+- Theme: Settings → Appearance → Light / Dark / System (default System),
+  persisted, applies immediately; status/navigation bars and icons adapt.
+  Update card is frosted white in Light, frosted near-black in Dark.
+- Type: system sans, smaller/lighter — title 18sp medium, headline 19sp,
+  body 15sp, secondary 12–14sp; monospace only for logs/code.
+- Cards 14dp radius hairline border, buttons 12dp radius 50dp min height,
+  16dp screen margins, one alignment grid (titles align with cards),
+  touch targets ≥48dp, generous whitespace.
+
+## Structure
+- Projects home: header + environment line, project cards (name, status,
+  packages state), Import folder (primary) + Create Express website
+  (secondary), small trust note at the bottom.
+- Project: status card, one contextual primary action
+  (Install packages → Run server → Stop server), secondary rows
+  (Preview when running, Files, Logs, Rename, Delete), package-updates
+  card auto-shown when npm updates exist.
+- Files: breadcrumb, folder/file rows with sizes, node_modules hidden by
+  default. Code: mono editor, wrap toggle, Save, .env masked until revealed.
+- Preview: slim URL bar + Refresh, website fills the rest.
+- Settings: minimalist grouped rows; crowded choices in dropdowns/dialogs.
+- Bottom nav: Projects / Settings on root screens only, never covering content.
 
 ## Navigation rules
 - One Back press = exactly one step back; only root Back exits
-- Preview Back walks web history first, then one step back
-- Bottom nav (Projects / Settings) only on root screens, never covering content
-- Settings minimalist: simple rows, no heavy bold blocks
+- Files Back goes one folder up; code Back guards unsaved changes;
+  Preview Back walks web history first
 - One main action per screen state; no duplicate controls
+
+## Icon
+Original adaptive icon: white background, black pocket outline with a node
+motif (filled circle + connecting lines/dots), no text, no gradient.
+Round + monochrome (themed) variants included; notification icon matches.

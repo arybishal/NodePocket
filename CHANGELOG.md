@@ -1,5 +1,65 @@
 # Changelog
 
+## v0.2.0 — import your own project + complete redesign (2026-12-27)
+
+Bishal's orders: open/view Node.js projects made elsewhere (folder import),
+auto-show app + package updates, new icon, complete minimalist redesign
+with Light/Dark/System themes. v0.1.0 was phone-proven (setup, Express
+install, Run, Preview "It works!", API reply); this version keeps that
+environment and project data intact on update.
+
+### Added
+- **Folder import**: Projects → Import folder → Android folder picker.
+  The folder is copied into NodePocket (original untouched), progress +
+  cancel, `node_modules/` and `.git/` skipped with a plain note, limits
+  5,000 files / 500 MB with plain refusal and no half project left behind,
+  project-root detection (`package.json` at root or in exactly one child
+  folder), duplicate-name suffixes, invalid `package.json` keeps the
+  project with Install/Run off and the reason shown. Imported code never
+  auto-runs; trust warning on first open.
+- **Multiple projects**: home lists every project (v0.1.0 Express website
+  migrates in place, no data loss), create more Express templates with
+  unique names, rename, delete with confirmation (blocked while running).
+- **Files + code view/edit**: breadcrumb file list (folders first, sizes,
+  `node_modules` hidden by default), text editor with monospace, wrap
+  toggle, Save + unsaved-changes Back guard, 512 KB/binary guard,
+  `.env` masked until revealed.
+- **Run imported projects**: start command detection (`npm start` →
+  `npm run dev` → `main` → `server.js`/`index.js`/`app.js`), shown on the
+  project screen; `PORT`/`HOST=127.0.0.1` passed as before; hardcoded-port
+  failure explains `process.env.PORT` plainly. One server at a time with a
+  clear message naming the running project.
+- **App updates auto-show**: background check on every open shows the
+  frosted update card automatically when a newer GitHub Release exists
+  (swipeable what's-new, Download and install, Later, Skip this version —
+  skip respected by background checks, manual Settings check ignores it).
+- **npm package updates auto-show**: per project, `npm outdated` check
+  (cached 6 hours, silent offline, never blocks Run/Preview) shows
+  "N package updates available" with current → latest list. One tap
+  **Update packages** runs `npm update` within `package.json` ranges;
+  beyond-range majors need an explicit confirm dialog listing them.
+  Nothing installs without the user's tap.
+- **Complete redesign**: minimalist Light + Dark + System themes
+  (Settings → Appearance, persisted, applies immediately), white/black
+  in Light, black/white in Dark, hairline borders, one primary action per
+  state, titles on the content grid, readable disabled states, themed
+  dialogs/update card/logs/code. See DESIGN.md.
+- **New app icon**: white background, black pocket + node mark, adaptive
+  + round + monochrome variants, matching notification icon.
+
+### Fixed (from v0.1.0 phone screenshots)
+- Screen titles inset/misaligned with cards.
+- Run server enabled before packages were installed (now disabled until
+  installed; only one primary action per state).
+- Disabled/installing button text near-black and unreadable.
+- Excess dead empty space on home (project list now fills it).
+
+### Known limits
+- Static-verified only until Bishal's phone test of v0.2.0.
+- Folder import copies; later edits in the original folder do not sync.
+- Not every npm package works on Android (native binaries especially).
+
+
 ## v0.1.0 — proof-of-concept (2026-12-27)
 
 First build. The gate it must pass on a real phone: setup → Node/npm

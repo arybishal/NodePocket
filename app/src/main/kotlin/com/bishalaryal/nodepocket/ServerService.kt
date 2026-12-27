@@ -27,6 +27,7 @@ class ServerService : Service() {
             return START_NOT_STICKY
         }
         val port = intent?.getIntExtra(EXTRA_PORT, 0) ?: 0
+        val project = intent?.getStringExtra(EXTRA_PROJECT) ?: ""
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Local server", NotificationManager.IMPORTANCE_LOW)
@@ -42,8 +43,8 @@ class ServerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("NodePocket local server")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (project.isEmpty()) "NodePocket local server" else "$project — local server")
             .setContentText("http://127.0.0.1:$port/ — tap to open preview")
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(
@@ -62,6 +63,7 @@ class ServerService : Service() {
     companion object {
         const val ACTION_STOP = "com.bishalaryal.nodepocket.STOP_SERVER"
         const val EXTRA_PORT = "port"
+        const val EXTRA_PROJECT = "project"
         private const val CHANNEL = "local_server"
         private const val NOTIF_ID = 42
     }

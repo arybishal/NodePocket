@@ -77,6 +77,9 @@ object Runtime {
     @Volatile var serverState = ServerState.STOPPED
     @Volatile var serverPort = 0
     @Volatile var serverError: PlainError? = null
+    @Volatile var serverProjectId: String? = null
+    @Volatile var serverProjectName: String? = null
+    @Volatile var installProjectId: String? = null
     @Volatile var onStateChanged: (() -> Unit)? = null
 
     private var serverProcess: java.lang.Process? = null
@@ -113,7 +116,7 @@ object Runtime {
 
     private fun prootCommand(
         ctx: Context, guestCmd: String, workDir: String,
-        extraEnv: Map<String, String> = emptyMap(), bindProject: Boolean = true
+        extraEnv: Map<String, String> = emptyMap(), bindDir: File? = null
     ): ProcessBuilder {
         val nativeDir = ctx.applicationInfo.nativeLibraryDir
         val args = ArrayList<String>()
@@ -124,8 +127,8 @@ object Runtime {
         args += "-b"; args += "/dev"
         args += "-b"; args += "/proc"
         args += "-b"; args += "/sys"
-        if (bindProject && projectDir(ctx).exists()) {
-            args += "-b"; args += "${projectDir(ctx).absolutePath}:/root/project"
+        if (bindDir != null && bindDir.exists()) {
+            args += "-b"; args += "${bindDir.absolutePath}:/root/project"
         }
         args += "-w"; args += workDir
         args += "/usr/bin/env"; args += "-i"
@@ -155,10 +158,11 @@ object Runtime {
     /** Run a guest command to completion, streaming lines to the log. */
     fun runGuest(
         ctx: Context, guestCmd: String, workDir: String = "/root",
-        extraEnv: Map<String, String> = emptyMap(), timeoutSec: Long = 900
+        extraEnv: Map<String, String> = emptyMap(), timeoutSec: Long = 900,
+        bindDir: File? = null
     ): Pair<Int, List<String>> {
         LogStore.add("$ $guestCmd")
-        val proc = prootCommand(ctx, guestCmd, workDir, extraEnv).start()
+        val proc = prootCommand(ctx, guestCmd, workDir, extraEnv, bindDir).start()
         val out = CopyOnWriteArrayList<String>()
         val reader = thread {
             BufferedReader(InputStreamReader(proc.inputStream)).forEachLine {
@@ -398,19 +402,43 @@ object Runtime {
 
     // -------------------------------------------------------------- Project
 
-    fun createExpressProject(ctx: Context) {
-        val dir = projectDir(ctx)
+    fun createExpressProject(ctx: Context): Project {
+        val existing = ProjectStore.list(ctx)
+        val id = ImportLogic.uniqueId("express-website", existing.map { it.id }.toSet())
+        val name = ImportLogic.uniqueName("Express website", existing.map { it.name }.toSet())
+        val dir = File(ProjectStore.projectsRoot(ctx), id)
         File(dir, "public").mkdirs()
         File(dir, "package.json").writeText(Template.PACKAGE_JSON)
         File(dir, "server.js").writeText(Template.SERVER_JS)
         File(dir, "public/index.html").writeText(Template.INDEX_HTML)
+        val project = Project(id, dir, name, imported = false)
+        ProjectStore.saveMeta(ctx, project)
         LogStore.add("Created Express website project")
         onStateChanged?.invoke()
+        return project
     }
 
-    fun installPackages(ctx: Context, onDone: (PlainError?) -> Unit) {
+    fun installPackages(ctx: Context, project: Project, onDone: (PlainError?) -> Unit) =
+        npmCommand(ctx, project, "npm install --no-audit --no-fund", "Packages installed", onDone)
+
+    /** npm update within package.json ranges, or explicit name@latest list. */
+    fun updatePackages(
+        ctx: Context, project: Project, toLatest: List<String>,
+        onDone: (PlainError?) -> Unit
+    ) {
+        val cmd = if (toLatest.isEmpty()) "npm update --no-audit --no-fund"
+        else "npm install --no-audit --no-fund " +
+            toLatest.joinToString(" ") { ImportLogic.shellQuote("$it@latest") }
+        npmCommand(ctx, project, cmd, "Packages updated", onDone)
+    }
+
+    private fun npmCommand(
+        ctx: Context, project: Project, command: String, doneMsg: String,
+        onDone: (PlainError?) -> Unit
+    ) {
         if (installRunning) return
         installRunning = true
+        installProjectId = project.id
         onStateChanged?.invoke()
         thread {
             var error: PlainError? = null
@@ -419,19 +447,89 @@ object Runtime {
                     throw PlainError("Not enough free space", "Installing packages needs about 200 MB free.", "Retry")
                 }
                 val (code, out) = runGuest(
-                    ctx, "npm install --no-audit --no-fund",
-                    workDir = "/root/project", timeoutSec = 1200
+                    ctx, command,
+                    workDir = "/root/project", timeoutSec = 1200, bindDir = project.dir
                 )
                 if (code != 0) error = translateError(out.joinToString("\n"), "install")
-                else LogStore.add("Packages installed")
+                else LogStore.add(doneMsg)
             } catch (e: PlainError) {
                 error = e
             } catch (e: Exception) {
                 error = PlainError("Install failed", e.message ?: "Unknown error", "Retry")
             } finally {
                 installRunning = false
+                installProjectId = null
+                outdatedCache.remove(project.id)
                 onStateChanged?.invoke()
                 onDone(error)
+            }
+        }
+    }
+
+    // ------------------------------------------------------- Package updates
+
+    data class OutdatedPackage(
+        val name: String, val current: String, val wanted: String, val latest: String
+    ) {
+        /** Latest is beyond the package.json range: needs explicit consent. */
+        val beyondRange: Boolean get() = latest != wanted
+    }
+
+    private val outdatedCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<OutdatedPackage>>>()
+    @Volatile var outdatedChecking: String? = null
+
+    fun cachedOutdated(projectId: String): List<OutdatedPackage>? =
+        outdatedCache[projectId]?.second
+
+    /**
+     * Check npm for newer package versions. Cached 6 hours per project,
+     * silent offline, never blocks Run/Preview. Result via callback on a
+     * background thread; empty list means up to date or could not check.
+     */
+    fun checkOutdated(ctx: Context, project: Project, force: Boolean = false,
+                      onDone: (List<OutdatedPackage>) -> Unit) {
+        val cached = outdatedCache[project.id]
+        if (!force && cached != null &&
+            System.currentTimeMillis() - cached.first < 6 * 3600 * 1000L
+        ) { onDone(cached.second); return }
+        if (outdatedChecking == project.id) return
+        outdatedChecking = project.id
+        thread {
+            var result: List<OutdatedPackage> = emptyList()
+            try {
+                val (_, out) = runGuest(
+                    ctx, "npm outdated --json 2>/dev/null || true",
+                    workDir = "/root/project", timeoutSec = 120, bindDir = project.dir
+                )
+                val jsonText = out.joinToString("\n").trim()
+                val start = jsonText.indexOf('{')
+                if (start >= 0) {
+                    val json = org.json.JSONObject(jsonText.substring(start))
+                    val list = ArrayList<OutdatedPackage>()
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val name = keys.next()
+                        val o = json.optJSONObject(name) ?: continue
+                        list += OutdatedPackage(
+                            name,
+                            o.optString("current", "?"),
+                            o.optString("wanted", o.optString("latest", "?")),
+                            o.optString("latest", "?")
+                        )
+                    }
+                    result = list.sortedBy { it.name }
+                }
+                outdatedCache[project.id] = System.currentTimeMillis() to result
+                if (result.isNotEmpty())
+                    LogStore.add("${result.size} package update(s) available for ${project.name}")
+            } catch (e: Exception) {
+                // Offline or npm hiccup: stay silent, keep old cache.
+                result = cached?.second ?: emptyList()
+            } finally {
+                outdatedChecking = null
+                onStateChanged?.invoke()
+                onDone(result)
             }
         }
     }
@@ -440,17 +538,27 @@ object Runtime {
 
     fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
-    fun startServer(ctx: Context, preferredPort: Int = 0) {
+    fun startServer(ctx: Context, project: Project, preferredPort: Int = 0) {
         if (serverState == ServerState.STARTING || serverState == ServerState.RUNNING) return
         serverError = null
+        serverProjectId = project.id
+        serverProjectName = project.name
         serverState = ServerState.STARTING
         serverPort = if (preferredPort in 1024..65535) preferredPort else freePort()
         onStateChanged?.invoke()
         thread {
             try {
-                LogStore.add("Starting server on http://127.0.0.1:$serverPort/")
+                val command = ProjectStore.startCommand(project.dir)
+                    ?: throw PlainError(
+                        "No start command found",
+                        "This project has no start/dev script in package.json and no " +
+                            "server.js, index.js or app.js. Add a start script, for " +
+                            "example \"start\": \"node server.js\".",
+                        "View logs"
+                    )
+                LogStore.add("Starting ${project.name}: $command on http://127.0.0.1:$serverPort/")
                 val proc = prootCommand(
-                    ctx, "node server.js", workDir = "/root/project",
+                    ctx, command, workDir = "/root/project", bindDir = project.dir,
                     extraEnv = mapOf(
                         "PORT" to serverPort.toString(),
                         "HOST" to "127.0.0.1",
@@ -479,13 +587,21 @@ object Runtime {
                     val tail = LogStore.lastLines(40).joinToString("\n")
                     serverError = if (!proc.isAlive) translateError(tail, "run")
                     else PlainError(
-                        "Server did not answer",
-                        "The server started but did not reply within 60 seconds. Check the logs.",
+                        "Server did not answer on port $serverPort",
+                        "The server started but did not reply at 127.0.0.1:$serverPort " +
+                            "within 60 seconds. It may be using a different, fixed port " +
+                            "in its code. NodePocket gives your project a PORT value — " +
+                            "use process.env.PORT in your code (for example " +
+                            "const PORT = process.env.PORT || 3000) and listen on " +
+                            "127.0.0.1 or 0.0.0.0. The log may show the real port.",
                         "View logs"
                     )
                     if (proc.isAlive) killTree(serverPid)
                     serverState = ServerState.ERROR
                 }
+            } catch (e: PlainError) {
+                serverError = e
+                serverState = ServerState.ERROR
             } catch (e: Exception) {
                 serverError = PlainError("Could not start the server", e.message ?: "Unknown error", "View logs")
                 serverState = ServerState.ERROR

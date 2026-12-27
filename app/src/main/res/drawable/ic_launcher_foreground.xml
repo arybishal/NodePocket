@@ -1,7 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Original NodePocket mark: pocket outline with a node motif. No text. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#2FBF71"
-        android:pathData="M30,78 L30,30 L40,30 L68,62 L68,30 L78,30 L78,78 L68,78 L40,46 L40,78 Z" />
+    <!-- pocket body -->
+    <path
+        android:pathData="M32,36 L32,64 Q32,78 46,78 L62,78 Q76,78 76,64 L76,36"
+        android:strokeColor="#111111" android:strokeWidth="6"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <!-- pocket opening curve -->
+    <path
+        android:pathData="M32,36 Q54,47 76,36"
+        android:strokeColor="#111111" android:strokeWidth="6"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <!-- node connecting lines -->
+    <path
+        android:pathData="M49,56 L41,48 M59,56 L67,48"
+        android:strokeColor="#111111" android:strokeWidth="4"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <!-- main node -->
+    <path android:fillColor="#111111"
+        android:pathData="M54,60 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0" />
+    <!-- side nodes -->
+    <path android:fillColor="#111111"
+        android:pathData="M38,45 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+    <path android:fillColor="#111111"
+        android:pathData="M70,45 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
 </vector>

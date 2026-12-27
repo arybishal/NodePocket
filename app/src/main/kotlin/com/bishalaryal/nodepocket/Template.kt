@@ -41,11 +41,11 @@ app.listen(PORT, HOST, () => {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>My Express Website</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #101418; color: #f2f5f3;
+    body { font-family: system-ui, sans-serif; background: #ffffff; color: #111111;
            margin: 0; padding: 32px 20px; text-align: center; }
-    h1 { color: #4ade80; font-size: 28px; }
-    p { color: #c8d2cb; line-height: 1.6; }
-    button { background: #2fbf71; color: #07130c; border: 0; border-radius: 12px;
+    h1 { color: #111111; font-size: 28px; }
+    p { color: #666666; line-height: 1.6; }
+    button { background: #111111; color: #ffffff; border: 0; border-radius: 12px;
              padding: 12px 20px; font-size: 16px; font-weight: 600; }
     #out { margin-top: 16px; font-family: monospace; }
   </style>

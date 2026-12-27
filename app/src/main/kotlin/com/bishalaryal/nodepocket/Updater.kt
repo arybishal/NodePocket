@@ -34,8 +34,21 @@ object Updater {
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0.1.0" }
         catch (e: Exception) { "0.1.0" }
 
-    /** Returns UpdateInfo if a newer release exists, null otherwise. Never throws. */
-    fun check(ctx: Context): UpdateInfo? {
+    fun skipVersion(ctx: Context, version: String) {
+        ctx.getSharedPreferences("nodepocket", Context.MODE_PRIVATE).edit()
+            .putString("skipped-update", version).apply()
+    }
+
+    private fun skippedVersion(ctx: Context): String? =
+        ctx.getSharedPreferences("nodepocket", Context.MODE_PRIVATE)
+            .getString("skipped-update", null)
+
+    /**
+     * Returns UpdateInfo if a newer release exists, null otherwise.
+     * Never throws. Background checks respect a skipped version;
+     * a manual Settings check (force) ignores the skip.
+     */
+    fun check(ctx: Context, force: Boolean = false): UpdateInfo? {
         return try {
             val conn = URL(LATEST_API).openConnection() as HttpURLConnection
             conn.connectTimeout = 10000
@@ -48,12 +61,14 @@ object Updater {
             val json = JSONObject(body)
             val tag = json.optString("tag_name").removePrefix("v")
             if (tag.isEmpty() || !isNewer(tag, currentVersion(ctx))) return null
+            if (!force && tag == skippedVersion(ctx)) return null
             var apkUrl = ""
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    if (a.optString("name").endsWith(".apk")) {
+                    if (a.optString("name") == "NodePocket-v$tag.apk" ||
+                        a.optString("name").endsWith(".apk")) {
                         apkUrl = a.optString("browser_download_url")
                         break
                     }

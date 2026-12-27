@@ -20,30 +20,77 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import kotlin.concurrent.thread
 
-/** Locked design tokens from the approved mockup (see DESIGN.md). */
+/**
+ * Locked design tokens (see DESIGN.md).
+ * Bishal orders 2026-12-27: complete minimalist redesign, Light + Dark +
+ * System themes from one token system. Colour only as small accents.
+ */
 object Ui {
-    val BG = Color.parseColor("#0B0E11")
-    val SURFACE = Color.parseColor("#1A2027")
-    val SURFACE2 = Color.parseColor("#242C34")
-    val BORDER = Color.parseColor("#262F38")
-    val TEXT = Color.parseColor("#F2F5F3")
-    val MUTED = Color.parseColor("#9AA7A0")
-    val GREEN = Color.parseColor("#2FBF71")
-    val GREEN_LIGHT = Color.parseColor("#4ADE80")
-    val ON_GREEN = Color.parseColor("#07130C")
-    val AMBER = Color.parseColor("#FBBF24")
-    val RED = Color.parseColor("#F87171")
+    var dark = false
+    var BG = Color.parseColor("#FFFFFF")
+    var SURFACE = Color.parseColor("#FFFFFF")
+    var SURFACE2 = Color.parseColor("#F5F5F5")
+    var BORDER = Color.parseColor("#E5E5E5")
+    var TEXT = Color.parseColor("#111111")
+    var MUTED = Color.parseColor("#666666")
+    var BLACK = Color.parseColor("#111111")
+    var ON_BLACK = Color.parseColor("#FFFFFF")
+    var DISABLED_BG = Color.parseColor("#F0F0F0")
+    var DISABLED_TEXT = Color.parseColor("#8A8A8A")
+    var GREEN = Color.parseColor("#15803D")
+    var AMBER = Color.parseColor("#B45309")
+    var RED = Color.parseColor("#B91C1C")
+
+    /** Frosted update-card colour, matched to the active theme. */
+    fun cardColor(): Int =
+        if (dark) Color.argb(242, 18, 18, 18) else Color.argb(242, 255, 255, 255)
+
+    fun apply(darkTheme: Boolean) {
+        dark = darkTheme
+        if (darkTheme) {
+            BG = Color.parseColor("#000000")
+            SURFACE = Color.parseColor("#0A0A0A")
+            SURFACE2 = Color.parseColor("#171717")
+            BORDER = Color.parseColor("#262626")
+            TEXT = Color.parseColor("#FFFFFF")
+            MUTED = Color.parseColor("#A3A3A3")
+            BLACK = Color.parseColor("#FFFFFF")   // primary button bg in dark
+            ON_BLACK = Color.parseColor("#000000") // primary button text in dark
+            DISABLED_BG = Color.parseColor("#1F1F1F")
+            DISABLED_TEXT = Color.parseColor("#737373")
+            GREEN = Color.parseColor("#4ADE80")
+            AMBER = Color.parseColor("#FBBF24")
+            RED = Color.parseColor("#F87171")
+        } else {
+            BG = Color.parseColor("#FFFFFF")
+            SURFACE = Color.parseColor("#FFFFFF")
+            SURFACE2 = Color.parseColor("#F5F5F5")
+            BORDER = Color.parseColor("#E5E5E5")
+            TEXT = Color.parseColor("#111111")
+            MUTED = Color.parseColor("#666666")
+            BLACK = Color.parseColor("#111111")
+            ON_BLACK = Color.parseColor("#FFFFFF")
+            DISABLED_BG = Color.parseColor("#F0F0F0")
+            DISABLED_TEXT = Color.parseColor("#8A8A8A")
+            GREEN = Color.parseColor("#15803D")
+            AMBER = Color.parseColor("#B45309")
+            RED = Color.parseColor("#B91C1C")
+        }
+    }
 }
 
-enum class Screen { HOME, SETUP, PROJECT, PREVIEW, LOGS, SETTINGS, ABOUT }
+enum class Screen { HOME, SETUP, PROJECT, FILES, CODE, PREVIEW, LOGS, SETTINGS, ABOUT }
 
 class MainActivity : Activity() {
 
@@ -51,6 +98,8 @@ class MainActivity : Activity() {
     private lateinit var titleView: TextView
     private lateinit var backBtn: TextView
     private lateinit var bottomNav: LinearLayout
+    private lateinit var navDivider: View
+    private lateinit var rootView: LinearLayout
     private val stack = ArrayList<Screen>()
     private var current: Screen = Screen.HOME
     private var webView: WebView? = null
@@ -62,34 +111,50 @@ class MainActivity : Activity() {
     private var lastSetupPct = 0
     private var updateCheckedThisOpen = false
 
+    private var currentProjectId: String? = null
+    private var filesRelPath = ""
+    private var showNodeModules = false
+    private var codeRelPath = ""
+    private var codeOriginal = ""
+    private var codeEditor: EditText? = null
+    private var envRevealed = false
+    private var wrapCode = false
+    @Volatile private var importCancelled = false
+    private val outdatedChecked = HashSet<String>()
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun currentProject(): Project? =
+        ProjectStore.list(this).firstOrNull { it.id == currentProjectId }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LogStore.init(this)
         Runtime.reconcile()
+        applyTheme()
 
         val root = LinearLayout(this).apply {
+            this@MainActivity.rootView = this
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.BG)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(10), dp(16), dp(10))
+            setPadding(dp(16), dp(10), dp(16), dp(6))
         }
         backBtn = TextView(this).apply {
             text = "‹"
             textSize = 28f
             setTextColor(Ui.TEXT)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(44))
             setOnClickListener { goBack() }
             contentDescription = "Back"
         }
         titleView = TextView(this).apply {
             text = "NodePocket"
-            textSize = 19f
+            textSize = 18f
             setTextColor(Ui.TEXT)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
@@ -106,11 +171,16 @@ class MainActivity : Activity() {
 
         bottomNav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Ui.SURFACE)
-            setPadding(dp(16), dp(6), dp(16), dp(10))
+            setBackgroundColor(Ui.BG)
+            setPadding(dp(16), dp(2), dp(16), dp(8))
         }
         bottomNav.addView(navItem("Projects") { showRoot(Screen.HOME) })
         bottomNav.addView(navItem("Settings") { showRoot(Screen.SETTINGS) })
+        navDivider = View(this).apply {
+            setBackgroundColor(Ui.BORDER)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        }
+        root.addView(navDivider)
         root.addView(bottomNav)
 
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -122,9 +192,9 @@ class MainActivity : Activity() {
         Runtime.onStateChanged = {
             runOnUiThread {
                 syncService()
-                if (current != Screen.PREVIEW && current != Screen.SETUP && current != Screen.LOGS) {
-                    render()
-                }
+                if (current != Screen.PREVIEW && current != Screen.SETUP &&
+                    current != Screen.LOGS && current != Screen.CODE
+                ) render()
             }
         }
         LogStore.listener = {
@@ -139,7 +209,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Runtime.reconcile()
-        if (current != Screen.PREVIEW && current != Screen.SETUP) render()
+        if (current != Screen.PREVIEW && current != Screen.SETUP && current != Screen.CODE) render()
     }
 
     override fun onDestroy() {
@@ -147,6 +217,41 @@ class MainActivity : Activity() {
         LogStore.listener = null
         webView?.destroy()
         super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- theme
+
+    private fun themeMode(): String =
+        getSharedPreferences("nodepocket", MODE_PRIVATE).getString("theme", "system")
+            ?: "system"
+
+    private fun themeLabel(): String = when (themeMode()) {
+        "light" -> "Light"; "dark" -> "Dark"; else -> "System"
+    }
+
+    private fun isDarkTheme(): Boolean = when (themeMode()) {
+        "light" -> false
+        "dark" -> true
+        else -> (resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun applyTheme() {
+        Ui.apply(isDarkTheme())
+        window.statusBarColor = Ui.BG
+        window.navigationBarColor = Ui.BG
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (Ui.dark) 0
+        else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+    }
+
+    private fun setThemeMode(mode: String) {
+        getSharedPreferences("nodepocket", MODE_PRIVATE).edit()
+            .putString("theme", mode).apply()
+        applyTheme()
+        render() // immediate, state and server untouched
     }
 
     // ------------------------------------------------------------ navigation
@@ -169,6 +274,27 @@ class MainActivity : Activity() {
             webView?.goBack()
             return
         }
+        if (current == Screen.CODE && codeEditor != null &&
+            codeEditor!!.text.toString() != codeOriginal
+        ) {
+            AlertDialog.Builder(this)
+                .setTitle("Unsaved changes")
+                .setMessage("Save your changes to $codeRelPath before leaving?")
+                .setPositiveButton("Save") { _, _ -> if (saveCode()) popBack() }
+                .setNegativeButton("Discard") { _, _ -> popBack() }
+                .setNeutralButton("Stay", null)
+                .show()
+            return
+        }
+        if (current == Screen.FILES && filesRelPath.isNotEmpty()) {
+            filesRelPath = filesRelPath.substringBeforeLast('/', "")
+            render()
+            return
+        }
+        popBack()
+    }
+
+    private fun popBack() {
         if (stack.isNotEmpty()) {
             current = stack.removeAt(stack.size - 1)
             render()
@@ -192,7 +318,7 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
-    private fun rounded(color: Int, radius: Int = 16, stroke: Int? = null): GradientDrawable =
+    private fun rounded(color: Int, radius: Int = 14, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
@@ -205,25 +331,26 @@ class MainActivity : Activity() {
             textSize = size
             setTextColor(color)
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setLineSpacing(0f, 1.25f)
+            setLineSpacing(0f, 1.3f)
         }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(Ui.SURFACE, 16, Ui.BORDER)
-        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = rounded(Ui.SURFACE, 14, Ui.BORDER)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(12) }
     }
 
+    /** Primary action: black button, white text. Disabled: light grey, readable. */
     private fun primaryButton(label: String, enabled: Boolean = true, onClick: () -> Unit) =
         Button(this).apply {
             text = label
             textSize = 15f
             isAllCaps = false
-            setTextColor(Ui.ON_GREEN)
-            background = rounded(if (enabled) Ui.GREEN else Ui.SURFACE2, 14)
+            setTextColor(if (enabled) Ui.ON_BLACK else Ui.DISABLED_TEXT)
+            background = rounded(if (enabled) Ui.BLACK else Ui.DISABLED_BG, 12)
             isEnabled = enabled
             minHeight = dp(50)
             layoutParams = LinearLayout.LayoutParams(
@@ -232,13 +359,14 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
+    /** Secondary action: white, hairline border, black text. */
     private fun quietButton(label: String, enabled: Boolean = true, onClick: () -> Unit) =
         Button(this).apply {
             text = label
             textSize = 15f
             isAllCaps = false
-            setTextColor(if (enabled) Ui.TEXT else Ui.MUTED)
-            background = rounded(Ui.SURFACE2, 14, Ui.BORDER)
+            setTextColor(if (enabled) Ui.TEXT else Ui.DISABLED_TEXT)
+            background = rounded(if (enabled) Ui.SURFACE else Ui.DISABLED_BG, 12, Ui.BORDER)
             isEnabled = enabled
             minHeight = dp(50)
             layoutParams = LinearLayout.LayoutParams(
@@ -257,30 +385,33 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(4), dp(16), dp(24))
         }
         col.build()
-        return ScrollView(this).apply { addView(col) }
+        return ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(col) }
     }
 
-    private fun statusLine(): Pair<String, Int> = when {
-        Runtime.setupRunning -> "Setting up…" to Ui.AMBER
-        !Runtime.isSetupDone(this) -> "Not set up yet" to Ui.MUTED
-        Runtime.installRunning -> "Installing packages…" to Ui.AMBER
-        Runtime.serverState == ServerState.RUNNING ->
-            "Running · http://127.0.0.1:${Runtime.serverPort}/" to Ui.GREEN_LIGHT
-        Runtime.serverState == ServerState.STARTING -> "Starting…" to Ui.AMBER
-        Runtime.serverState == ServerState.ERROR -> "Error — see below" to Ui.RED
+    private fun projectStatus(p: Project): Pair<String, Int> = when {
+        Runtime.installRunning && Runtime.installProjectId == p.id ->
+            "Installing packages…" to Ui.AMBER
+        Runtime.serverProjectId == p.id && Runtime.serverState == ServerState.RUNNING ->
+            "● Running · http://127.0.0.1:${Runtime.serverPort}/" to Ui.GREEN
+        Runtime.serverProjectId == p.id && Runtime.serverState == ServerState.STARTING ->
+            "Starting…" to Ui.AMBER
+        Runtime.serverProjectId == p.id && Runtime.serverState == ServerState.ERROR ->
+            "Error — open to see why" to Ui.RED
         else -> "Stopped" to Ui.MUTED
     }
 
-    private fun errorCard(err: PlainError, col: LinearLayout) {
+    private fun errorCard(err: PlainError, col: LinearLayout, project: Project?) {
         val c = card()
-        c.addView(text(err.title, 16f, Ui.RED, bold = true))
+        c.addView(text(err.title, 15f, Ui.RED, bold = true))
         c.addView(spacer(4))
         c.addView(text(err.detail, 14f, Ui.TEXT))
         when (err.action) {
-            "Install packages" -> c.addView(primaryButton("Install packages") { doInstall() })
-            "Use another port" -> c.addView(primaryButton("Use another port and run") {
-                Runtime.startServer(this, Runtime.freePort())
-            })
+            "Install packages" -> if (project != null)
+                c.addView(primaryButton("Install packages") { doInstall(project) })
+            "Use another port" -> if (project != null)
+                c.addView(primaryButton("Use another port and run") {
+                    Runtime.startServer(this, project, Runtime.freePort())
+                })
             "View logs" -> c.addView(quietButton("View logs") { navigate(Screen.LOGS) })
             "Retry" -> c.addView(quietButton("Retry") { render() })
         }
@@ -290,18 +421,30 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- render
 
     private fun render() {
-        backBtn.visibility = if (stack.isEmpty()) View.INVISIBLE else View.VISIBLE
-        bottomNav.visibility =
-            if (current == Screen.HOME || current == Screen.SETTINGS) View.VISIBLE else View.GONE
+        // GONE (not INVISIBLE) so root titles align with the 16dp content grid.
+        backBtn.visibility = if (stack.isEmpty()) View.GONE else View.VISIBLE
+        val showNav = current == Screen.HOME || current == Screen.SETTINGS
+        bottomNav.visibility = if (showNav) View.VISIBLE else View.GONE
+        navDivider.visibility = bottomNav.visibility
+        rootView.setBackgroundColor(Ui.BG)
+        bottomNav.setBackgroundColor(Ui.BG)
+        navDivider.setBackgroundColor(Ui.BORDER)
+        titleView.setTextColor(Ui.TEXT)
+        backBtn.setTextColor(Ui.TEXT)
         for (i in 0 until bottomNav.childCount) {
             val item = bottomNav.getChildAt(i) as TextView
             val active = (i == 0 && current == Screen.HOME) || (i == 1 && current == Screen.SETTINGS)
-            item.setTextColor(if (active) Ui.GREEN_LIGHT else Ui.MUTED)
+            item.setTextColor(if (active) Ui.TEXT else Ui.MUTED)
+            item.typeface = Typeface.create(
+                if (active) "sans-serif-medium" else "sans-serif", Typeface.NORMAL
+            )
         }
         titleView.text = when (current) {
             Screen.HOME -> "NodePocket"
             Screen.SETUP -> "Set up Node.js"
-            Screen.PROJECT -> "Express website"
+            Screen.PROJECT -> currentProject()?.name ?: "Project"
+            Screen.FILES -> "Files"
+            Screen.CODE -> codeRelPath.substringAfterLast('/')
             Screen.PREVIEW -> "Preview"
             Screen.LOGS -> "Logs"
             Screen.SETTINGS -> "Settings"
@@ -312,6 +455,8 @@ class MainActivity : Activity() {
             Screen.HOME -> homeScreen()
             Screen.SETUP -> setupScreen()
             Screen.PROJECT -> projectScreen()
+            Screen.FILES -> filesScreen()
+            Screen.CODE -> codeScreen()
             Screen.PREVIEW -> previewScreen()
             Screen.LOGS -> logsScreen()
             Screen.SETTINGS -> settingsScreen()
@@ -320,15 +465,14 @@ class MainActivity : Activity() {
     }
 
     private fun homeScreen(): View = scrollPage {
-        val (status, color) = statusLine()
-        addView(text("Build and test a Node.js website from your phone.", 20f, Ui.TEXT, bold = true))
+        addView(text("Build and test a Node.js website from your phone.", 19f, Ui.TEXT, bold = true))
         addView(spacer(4))
-        addView(text("No computer. No terminal commands.", 15f, Ui.MUTED))
+        addView(text("No computer. No terminal commands.", 14f, Ui.MUTED))
         addView(spacer(16))
 
         if (!Runtime.isSetupDone(this@MainActivity)) {
             val c = card()
-            c.addView(text("First, set up Node.js", 16f, Ui.TEXT, bold = true))
+            c.addView(text("First, set up Node.js", 15f, Ui.TEXT, bold = true))
             c.addView(spacer(4))
             c.addView(text(
                 "NodePocket downloads a small Alpine Linux environment (about 4 MB), " +
@@ -344,56 +488,167 @@ class MainActivity : Activity() {
             })
             addView(c)
         } else {
-            val env = card()
-            env.addView(text("Node.js is ready", 16f, Ui.GREEN_LIGHT, bold = true))
-            env.addView(spacer(4))
-            env.addView(text(
+            addView(text(
                 "Node ${Runtime.nodeVersion(this@MainActivity) ?: "?"} · " +
                     "npm ${Runtime.npmVersion(this@MainActivity) ?: "?"} · " +
                     "Alpine ${Runtime.ALPINE_VERSION}",
-                14f, Ui.MUTED
+                13f, Ui.MUTED
             ))
-            addView(env)
-
-            if (!Runtime.projectExists(this@MainActivity)) {
-                val c = card()
-                c.addView(text("Create your first project", 16f, Ui.TEXT, bold = true))
-                c.addView(spacer(4))
-                c.addView(text(
-                    "An Express website template, ready to install and run with taps only.",
+            addView(spacer(12))
+            val projects = ProjectStore.list(this@MainActivity)
+            if (projects.isEmpty()) {
+                addView(text(
+                    "No projects yet. Create the Express template, or import a " +
+                        "Node.js project folder you made somewhere else.",
                     14f, Ui.MUTED
                 ))
-                c.addView(primaryButton("Create Express website") {
-                    Runtime.createExpressProject(this@MainActivity)
-                    navigate(Screen.PROJECT)
-                })
-                addView(c)
-            } else {
+                addView(spacer(8))
+            }
+            for (p in projects) {
+                val (status, color) = projectStatus(p)
                 val c = card()
-                c.addView(text("Express website", 16f, Ui.TEXT, bold = true))
-                c.addView(spacer(4))
-                c.addView(text(status, 14f, color))
-                c.addView(primaryButton("Open project") { navigate(Screen.PROJECT) })
+                c.addView(text(p.name, 16f, Ui.TEXT, bold = true))
+                c.addView(spacer(2))
+                c.addView(text(
+                    status + " · " + when {
+                        !ProjectStore.packageJsonValid(p.dir) -> "package.json problem"
+                        ProjectStore.packagesInstalled(p.dir) -> "packages installed"
+                        else -> "packages not installed"
+                    },
+                    13f, color
+                ))
+                c.setOnClickListener { openProject(p) }
                 addView(c)
             }
+            addView(primaryButton("Import folder") { startImportPicker() })
+            addView(quietButton("Create Express website") {
+                val p = Runtime.createExpressProject(this@MainActivity)
+                openProject(p)
+            })
+            addView(spacer(4))
+            addView(text(
+                "Import copies the folder into NodePocket (node_modules is skipped — " +
+                    "tap Install packages after). Your original folder is not changed.",
+                12f, Ui.MUTED
+            ))
         }
 
-        val safety = card()
-        safety.addView(text("Only run code you trust", 15f, Ui.AMBER, bold = true))
-        safety.addView(spacer(4))
-        safety.addView(text(
+        addView(spacer(12))
+        addView(text("Only run code you trust", 14f, Ui.TEXT, bold = true))
+        addView(spacer(2))
+        addView(text(
             "NodePocket runs project code on your phone with the app's own permissions. " +
                 "The Linux layer (PRoot) is a compatibility tool, not a security sandbox.",
             13f, Ui.MUTED
         ))
-        addView(safety)
     }
+
+    private fun openProject(p: Project) {
+        currentProjectId = p.id
+        filesRelPath = ""
+        navigate(Screen.PROJECT)
+        if (p.imported && !ProjectStore.trustShown(this, p.id)) {
+            ProjectStore.markTrustShown(this, p.id)
+            AlertDialog.Builder(this)
+                .setTitle("Imported project")
+                .setMessage(
+                    "'${p.name}' was copied into NodePocket. Nothing runs until you " +
+                        "tap Install packages or Run. Only run code you trust — it runs " +
+                        "with this app's permissions."
+                )
+                .setPositiveButton("Got it", null)
+                .show()
+        }
+        maybeCheckOutdated(p)
+    }
+
+    private fun maybeCheckOutdated(p: Project) {
+        if (!Runtime.isSetupDone(this)) return
+        if (!ProjectStore.packagesInstalled(p.dir)) return
+        if (p.id in outdatedChecked) return
+        outdatedChecked.add(p.id)
+        Runtime.checkOutdated(this, p) {
+            runOnUiThread { if (current == Screen.PROJECT) render() }
+        }
+    }
+
+    // ---------------------------------------------------------------- import
+
+    private fun startImportPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT_FOLDER)
+        } catch (e: Exception) {
+            Toast.makeText(this, "No folder picker found on this phone", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_IMPORT_FOLDER || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        importCancelled = false
+        val progressText = text("Copying project folder…", 15f, Ui.TEXT)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Importing folder")
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(24), dp(16), dp(24), dp(8))
+                addView(progressText)
+                addView(text(
+                    "Copying into NodePocket. node_modules and .git are skipped.",
+                    13f, Ui.MUTED
+                ))
+            })
+            .setNegativeButton("Cancel") { _, _ -> importCancelled = true }
+            .setCancelable(false)
+            .show()
+        thread {
+            try {
+                val result = Importer.importFolder(
+                    this, uri, isCancelled = { importCancelled }
+                ) { files, bytes ->
+                    runOnUiThread {
+                        progressText.text =
+                            "Copying project folder… $files files, ${bytes / (1024 * 1024)} MB"
+                    }
+                }
+                runOnUiThread {
+                    dialog.dismiss()
+                    Toast.makeText(
+                        this,
+                        "Imported '${result.project.name}' (${result.fileCount} files" +
+                            (if (result.skippedNodeModules)
+                                ", node_modules skipped — tap Install packages" else "") + ")",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    openProject(result.project)
+                }
+            } catch (e: PlainError) {
+                runOnUiThread {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this)
+                        .setTitle(e.title)
+                        .setMessage(e.detail)
+                        .setPositiveButton("Close", null)
+                        .show()
+                    render()
+                }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- setup
 
     private fun setupScreen(): View = scrollPage {
         val c = card()
         setupStepView = text(
             if (Runtime.isSetupDone(this@MainActivity)) "Setup complete" else lastSetupStep,
-            16f, Ui.TEXT, bold = true
+            15f, Ui.TEXT, bold = true
         )
         c.addView(setupStepView)
         c.addView(spacer(12))
@@ -417,7 +672,7 @@ class MainActivity : Activity() {
 
         setupError?.let { err ->
             val ec = card()
-            ec.addView(text(err.title, 16f, Ui.RED, bold = true))
+            ec.addView(text(err.title, 15f, Ui.RED, bold = true))
             ec.addView(spacer(4))
             ec.addView(text(err.detail, 14f, Ui.TEXT))
             ec.addView(primaryButton("Retry setup") {
@@ -456,78 +711,233 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun projectScreen(): View = scrollPage {
-        val (status, color) = statusLine()
-        val c = card()
-        c.addView(text("Status", 13f, Ui.MUTED))
-        c.addView(text(status, 17f, color, bold = true))
-        c.addView(spacer(4))
-        c.addView(text(
-            if (Runtime.packagesInstalled(this@MainActivity))
-                "Packages: installed (express)"
-            else "Packages: not installed yet",
-            14f, Ui.MUTED
-        ))
-        c.addView(text(
-            "Golden path: Install packages → Run → Preview → Stop.",
-            13f, Ui.MUTED
-        ))
-        addView(c)
+    // --------------------------------------------------------------- project
 
-        Runtime.serverError?.let { if (Runtime.serverState == ServerState.ERROR) errorCard(it, this) }
-
-        val running = Runtime.serverState == ServerState.RUNNING
-        val starting = Runtime.serverState == ServerState.STARTING
-        addView(primaryButton(
-            if (Runtime.installRunning) "Installing packages…" else "Install packages",
-            enabled = !Runtime.installRunning && !running && !starting
-        ) { doInstall() })
-
-        if (running || starting) {
-            addView(primaryButton("Stop server") {
-                Runtime.stopServer(this@MainActivity)
-                stopService(Intent(this@MainActivity, ServerService::class.java))
-            })
-        } else {
-            addView(primaryButton("Run server") { doRun() })
+    private fun projectScreen(): View {
+        val p = currentProject() ?: return scrollPage {
+            addView(text("This project no longer exists.", 15f, Ui.MUTED))
+            addView(primaryButton("Back to projects") { showRoot(Screen.HOME) })
         }
-        addView(quietButton("Preview website", enabled = running) { navigate(Screen.PREVIEW) })
-        addView(quietButton("Logs") { navigate(Screen.LOGS) })
-        addView(spacer(8))
-        addView(text(
-            "The server listens only on this phone (127.0.0.1). " +
-                "A notification keeps it running while you switch apps; it uses some battery.",
-            13f, Ui.MUTED
-        ))
-    }
+        return scrollPage {
+            val (status, color) = projectStatus(p)
+            val installed = ProjectStore.packagesInstalled(p.dir)
+            val pkgValid = ProjectStore.packageJsonValid(p.dir)
+            val startCmd = ProjectStore.startCommand(p.dir)
+            val isThisRunning = Runtime.serverProjectId == p.id &&
+                (Runtime.serverState == ServerState.RUNNING ||
+                    Runtime.serverState == ServerState.STARTING)
+            val otherRunning = Runtime.serverProjectId != null &&
+                Runtime.serverProjectId != p.id &&
+                (Runtime.serverState == ServerState.RUNNING ||
+                    Runtime.serverState == ServerState.STARTING)
+            val installingThis = Runtime.installRunning && Runtime.installProjectId == p.id
 
-    private fun doInstall() {
-        Runtime.installPackages(this) { err ->
-            runOnUiThread {
-                if (err != null) {
-                    AlertDialog.Builder(this)
-                        .setTitle(err.title)
-                        .setMessage(err.detail)
-                        .setPositiveButton("View logs") { _, _ -> navigate(Screen.LOGS) }
-                        .setNegativeButton("Close", null)
-                        .show()
-                } else {
-                    Toast.makeText(this, "Packages installed", Toast.LENGTH_SHORT).show()
-                }
-                if (current == Screen.PROJECT) render()
+            val c = card()
+            c.addView(text("Status", 12f, Ui.MUTED))
+            c.addView(text(status, 16f, color, bold = true))
+            c.addView(spacer(4))
+            c.addView(text(
+                when {
+                    !pkgValid -> "package.json is missing or invalid — fix it in Files. " +
+                        "Install and Run are off until it is valid."
+                    installed -> "Packages: installed"
+                    else -> "Packages: not installed yet"
+                },
+                13f, Ui.MUTED
+            ))
+            if (startCmd != null) c.addView(text("Run command: $startCmd", 13f, Ui.MUTED))
+            addView(c)
+
+            Runtime.serverError?.let {
+                if (Runtime.serverState == ServerState.ERROR &&
+                    Runtime.serverProjectId == p.id
+                ) errorCard(it, this, p)
             }
+
+            // npm package updates: auto-shown, tap to install (never silent).
+            val outdated = Runtime.cachedOutdated(p.id).orEmpty()
+            if (installed && outdated.isNotEmpty() && !installingThis) {
+                val uc = card()
+                uc.addView(text(
+                    "${outdated.size} package update${if (outdated.size == 1) "" else "s"} available",
+                    15f, Ui.TEXT, bold = true
+                ))
+                uc.addView(spacer(4))
+                for (o in outdated.take(10)) {
+                    uc.addView(text(
+                        "${o.name}: ${o.current} → ${o.latest}" +
+                            if (o.beyondRange) " (new major, outside package.json range)" else "",
+                        13f, Ui.MUTED
+                    ))
+                }
+                if (outdated.size > 10)
+                    uc.addView(text("…and ${outdated.size - 10} more", 13f, Ui.MUTED))
+                uc.addView(spacer(4))
+                uc.addView(text(
+                    "Updates install only when you tap — nothing changes by itself.",
+                    12f, Ui.MUTED
+                ))
+                val inRange = outdated.filter { !it.beyondRange }
+                val beyond = outdated.filter { it.beyondRange }
+                if (inRange.isNotEmpty()) {
+                    uc.addView(primaryButton("Update packages") {
+                        doUpdatePackages(p, emptyList())
+                    })
+                }
+                if (beyond.isNotEmpty()) {
+                    uc.addView(quietButton("Update all to latest (may break things)") {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Update to latest?")
+                            .setMessage(
+                                beyond.joinToString("\n") {
+                                    "${it.name}: ${it.current} → ${it.latest}"
+                                } + "\n\nThese are outside your package.json ranges and " +
+                                    "may break your project. package.json will be changed."
+                            )
+                            .setPositiveButton("Update to latest") { _, _ ->
+                                doUpdatePackages(p, beyond.map { it.name })
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    })
+                }
+                addView(uc)
+            } else if (installed && Runtime.outdatedChecking == p.id) {
+                addView(text("Checking for package updates…", 12f, Ui.MUTED))
+                addView(spacer(8))
+            }
+
+            if (otherRunning) {
+                addView(text(
+                    "'${Runtime.serverProjectName}' is running. Stop it before running " +
+                        "another project — one server at a time.",
+                    13f, Ui.AMBER
+                ))
+                addView(spacer(4))
+            }
+
+            // One primary action per state.
+            when {
+                installingThis -> addView(primaryButton("Installing packages…", enabled = false) {})
+                !installed -> addView(primaryButton(
+                    "Install packages", enabled = pkgValid && !Runtime.installRunning
+                ) { doInstall(p) })
+                isThisRunning -> addView(primaryButton("Stop server") { doStop() })
+                else -> addView(primaryButton(
+                    "Run server",
+                    enabled = pkgValid && startCmd != null && !otherRunning && !Runtime.installRunning
+                ) { doRun(p) })
+            }
+            if (installed && !isThisRunning && !installingThis) {
+                addView(quietButton("Reinstall packages", enabled = !Runtime.installRunning) {
+                    doInstall(p)
+                })
+            }
+            if (isThisRunning && Runtime.serverState == ServerState.RUNNING) {
+                addView(quietButton("Preview website") { navigate(Screen.PREVIEW) })
+            }
+            addView(quietButton("Files") {
+                filesRelPath = ""
+                navigate(Screen.FILES)
+            })
+            addView(quietButton("Logs") { navigate(Screen.LOGS) })
+            addView(spacer(8))
+            addView(text(
+                "The server listens only on this phone (127.0.0.1). " +
+                    "A notification keeps it running while you switch apps; it uses some battery.",
+                12f, Ui.MUTED
+            ))
+            addView(spacer(16))
+            addView(quietButton("Rename project") { renameProject(p) })
+            addView(quietButton("Delete project", enabled = !isThisRunning) {
+                if (isThisRunning) {
+                    Toast.makeText(
+                        this@MainActivity, "Stop the server first", Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Delete '${p.name}'?")
+                        .setMessage(
+                            "The copy inside NodePocket will be deleted. " +
+                                "Your original folder on the phone is not touched."
+                        )
+                        .setPositiveButton("Delete") { _, _ ->
+                            thread {
+                                ProjectStore.delete(this@MainActivity, p)
+                                runOnUiThread { showRoot(Screen.HOME) }
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            })
         }
-        if (current == Screen.PROJECT) render()
     }
 
-    private fun doRun() {
+    private fun renameProject(p: Project) {
+        val input = EditText(this).apply {
+            setText(p.name)
+            setTextColor(Ui.TEXT)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rename project")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) {
+                    ProjectStore.saveMeta(this, p.copy(name = name))
+                    render()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun doInstall(p: Project) {
+        Runtime.installPackages(this, p) { err -> afterNpm(p, err, "Packages installed") }
+        render()
+    }
+
+    private fun doUpdatePackages(p: Project, toLatest: List<String>) {
+        Runtime.updatePackages(this, p, toLatest) { err ->
+            afterNpm(p, err, "Packages updated")
+            outdatedChecked.remove(p.id)
+            maybeCheckOutdated(p)
+        }
+        render()
+    }
+
+    private fun afterNpm(p: Project, err: PlainError?, okMsg: String) {
+        runOnUiThread {
+            if (err != null) {
+                AlertDialog.Builder(this)
+                    .setTitle(err.title)
+                    .setMessage(err.detail)
+                    .setPositiveButton("View logs") { _, _ -> navigate(Screen.LOGS) }
+                    .setNegativeButton("Close", null)
+                    .show()
+            } else {
+                Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show()
+            }
+            if (current == Screen.PROJECT) render()
+        }
+    }
+
+    private fun doRun(p: Project) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         }
-        Runtime.startServer(this)
+        Runtime.startServer(this, p)
+        render()
+    }
+
+    private fun doStop() {
+        Runtime.stopServer(this)
+        stopService(Intent(this, ServerService::class.java))
         render()
     }
 
@@ -536,6 +946,7 @@ class MainActivity : Activity() {
             ServerState.STARTING, ServerState.RUNNING -> {
                 val intent = Intent(this, ServerService::class.java)
                     .putExtra(ServerService.EXTRA_PORT, Runtime.serverPort)
+                    .putExtra(ServerService.EXTRA_PROJECT, Runtime.serverProjectName ?: "")
                 try {
                     if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent)
                     else startService(intent)
@@ -547,9 +958,197 @@ class MainActivity : Activity() {
         }
     }
 
+    // ----------------------------------------------------------------- files
+
+    private fun filesScreen(): View {
+        val p = currentProject() ?: return scrollPage {
+            addView(text("This project no longer exists.", 15f, Ui.MUTED))
+        }
+        val dir = if (filesRelPath.isEmpty()) p.dir else File(p.dir, filesRelPath)
+        return scrollPage {
+            addView(text(
+                p.name + if (filesRelPath.isEmpty()) "" else " / " + filesRelPath.replace('/', '›'),
+                13f, Ui.MUTED
+            ))
+            addView(spacer(8))
+            val entries = (dir.listFiles() ?: emptyArray())
+                .filter { showNodeModules || it.name != "node_modules" }
+                .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+            if (entries.isEmpty()) {
+                addView(text("This folder is empty.", 14f, Ui.MUTED))
+            }
+            for (f in entries) {
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(13), dp(4), dp(13))
+                    setOnClickListener {
+                        val rel = if (filesRelPath.isEmpty()) f.name
+                        else "$filesRelPath/${f.name}"
+                        if (f.isDirectory) {
+                            filesRelPath = rel
+                            render()
+                        } else {
+                            codeRelPath = rel
+                            envRevealed = false
+                            navigate(Screen.CODE)
+                        }
+                    }
+                }
+                row.addView(text(
+                    if (f.isDirectory) "▸" else "·", 16f, Ui.MUTED
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT)
+                })
+                row.addView(text(f.name, 15f, Ui.TEXT).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(text(
+                    if (f.isDirectory) "folder" else humanSize(f.length()),
+                    12f, Ui.MUTED
+                ))
+                addView(row)
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(Ui.BORDER)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+                    )
+                })
+            }
+            addView(spacer(12))
+            addView(quietButton(
+                if (showNodeModules) "Hide node_modules" else "Show node_modules"
+            ) {
+                showNodeModules = !showNodeModules
+                render()
+            })
+        }
+    }
+
+    private fun humanSize(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        else -> "${bytes / (1024 * 1024)} MB"
+    }
+
+    // ------------------------------------------------------------------ code
+
+    private fun codeScreen(): View {
+        val p = currentProject()
+        val file = if (p == null) null else File(p.dir, codeRelPath)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
+            setPadding(dp(16), dp(4), dp(16), dp(16))
+        }
+        if (p == null || file == null || !file.exists()) {
+            col.addView(text("This file no longer exists.", 15f, Ui.MUTED))
+            return col
+        }
+        col.addView(text("$codeRelPath · ${humanSize(file.length())}", 12f, Ui.MUTED))
+        col.addView(spacer(8))
+
+        if (ImportLogic.isEnvFile(file.name) && !envRevealed) {
+            col.addView(text(
+                "This file may contain secrets, so it is hidden. " +
+                    "Only reveal it if nobody is watching your screen.",
+                14f, Ui.MUTED
+            ))
+            col.addView(primaryButton("Reveal file") {
+                envRevealed = true
+                render()
+            })
+            codeEditor = null
+            return col
+        }
+        if (file.length() > 512 * 1024) {
+            col.addView(text(
+                "This file is ${humanSize(file.length())} — too big to open here. " +
+                    "NodePocket opens text files up to 512 KB.",
+                14f, Ui.MUTED
+            ))
+            codeEditor = null
+            return col
+        }
+        val bytes = try { file.readBytes() } catch (e: Exception) { ByteArray(0) }
+        if (bytes.take(8192).any { it == 0.toByte() }) {
+            col.addView(text(
+                "This looks like a binary file, not text, so it cannot be shown here.",
+                14f, Ui.MUTED
+            ))
+            codeEditor = null
+            return col
+        }
+        val content = String(bytes, Charsets.UTF_8)
+        codeOriginal = content
+        val editor = EditText(this).apply {
+            setText(content)
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.TEXT)
+            setBackgroundColor(Ui.BG)
+            gravity = Gravity.TOP or Gravity.START
+            setHorizontallyScrolling(!wrapCode)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
+        codeEditor = editor
+        if (wrapCode) {
+            col.addView(editor)
+        } else {
+            val hscroll = HorizontalScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+                addView(editor.apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                })
+            }
+            col.addView(hscroll)
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(primaryButton("Save") {
+            if (saveCode()) Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { rightMargin = dp(8) }
+        })
+        row.addView(quietButton(if (wrapCode) "No wrap" else "Wrap lines") {
+            // Keep unsaved edits across the toggle.
+            codeOriginal = editor.text.toString()
+            wrapCode = !wrapCode
+            render()
+            codeEditor?.setText(codeOriginal)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        col.addView(row)
+        return col
+    }
+
+    private fun saveCode(): Boolean {
+        val p = currentProject() ?: return false
+        val editor = codeEditor ?: return false
+        return try {
+            File(p.dir, codeRelPath).writeText(editor.text.toString())
+            codeOriginal = editor.text.toString()
+            LogStore.add("Saved $codeRelPath")
+            true
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    // --------------------------------------------------------------- preview
+
     private fun previewScreen(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
             setPadding(dp(16), dp(4), dp(16), dp(16))
         }
         val bar = LinearLayout(this).apply {
@@ -562,7 +1161,7 @@ class MainActivity : Activity() {
         bar.addView(TextView(this).apply {
             text = "Refresh"
             textSize = 14f
-            setTextColor(Ui.GREEN_LIGHT)
+            setTextColor(Ui.TEXT)
             setPadding(dp(12), dp(10), dp(4), dp(10))
             setOnClickListener { webView?.reload() }
         })
@@ -589,6 +1188,7 @@ class MainActivity : Activity() {
     private fun logsScreen(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
             setPadding(dp(16), dp(4), dp(16), dp(16))
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -608,24 +1208,25 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = dp(12) }
-            background = rounded(Color.parseColor("#101418"), 12, Ui.BORDER)
+            background = rounded(Ui.SURFACE2, 12, Ui.BORDER)
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
-        logTextView = text(
-            LogStore.text().ifEmpty { "No logs yet." }, 12f, Color.parseColor("#C8D2CB")
-        ).apply { typeface = Typeface.MONOSPACE }
+        logTextView = text(LogStore.text().ifEmpty { "No logs yet." }, 12f, Ui.TEXT)
+            .apply { typeface = Typeface.MONOSPACE }
         scroll.addView(logTextView)
         col.addView(scroll)
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         return col
     }
 
+    // -------------------------------------------------------------- settings
+
     private fun settingsRow(
         col: LinearLayout, title: String, sub: String, onClick: (() -> Unit)? = null
     ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(12), dp(4), dp(12))
+            setPadding(dp(4), dp(13), dp(4), dp(13))
             if (onClick != null) setOnClickListener { onClick() }
         }
         row.addView(text(title, 15f, Ui.TEXT))
@@ -639,12 +1240,28 @@ class MainActivity : Activity() {
 
     private fun settingsScreen(): View = scrollPage {
         val envMb = Runtime.dirSize(Runtime.rootfs(this@MainActivity)) / (1024 * 1024)
-        val projMb = Runtime.dirSize(Runtime.projectDir(this@MainActivity)) / (1024 * 1024)
+        val projects = ProjectStore.list(this@MainActivity)
+        val projMb = projects.sumOf { Runtime.dirSize(it.dir) } / (1024 * 1024)
+
+        settingsRow(this, "Appearance", "Theme: ${themeLabel()} · tap to change") {
+            val options = arrayOf("Light", "Dark", "System")
+            val currentIdx = when (themeMode()) {
+                "light" -> 0; "dark" -> 1; else -> 2
+            }
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Appearance")
+                .setSingleChoiceItems(options, currentIdx) { dialog, which ->
+                    setThemeMode(arrayOf("light", "dark", "system")[which])
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
         settingsRow(this, "App update",
             "Version ${Updater.currentVersion(this@MainActivity)} · tap to check GitHub") {
             Toast.makeText(this@MainActivity, "Checking for updates…", Toast.LENGTH_SHORT).show()
             thread {
-                val info = Updater.check(this@MainActivity)
+                val info = Updater.check(this@MainActivity, force = true)
                 runOnUiThread {
                     if (info != null) showUpdateCard(info)
                     else Toast.makeText(
@@ -680,7 +1297,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        settingsRow(this, "Project storage", "Express website · $projMb MB")
+        settingsRow(this, "Project storage",
+            "${projects.size} project${if (projects.size == 1) "" else "s"} · $projMb MB")
         settingsRow(this, "Reset environment",
             "Deletes Alpine + Node.js. Your project files stay.") {
             AlertDialog.Builder(this@MainActivity)
@@ -733,31 +1351,33 @@ class MainActivity : Activity() {
         if (updateCheckedThisOpen) return
         updateCheckedThisOpen = true
         thread {
-            val info = Updater.check(this) // silent; null offline / no release
-            if (info != null) runOnUiThread { showUpdateCard(info) }
+            val info = Updater.check(this) // silent; null offline / no release / skipped
+            if (info != null) runOnUiThread {
+                if (!isFinishing && !isDestroyed) showUpdateCard(info)
+            }
         }
     }
 
-    /** Fixed-size frosted glass card with swipeable feature list. */
+    /** Fixed-size frosted card (theme-matched) with swipeable feature list. */
     private fun showUpdateCard(info: UpdateInfo) {
         val dialog = Dialog(this)
         var index = 0
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.argb(235, 26, 32, 39), 20, Ui.BORDER)
+            background = rounded(Ui.cardColor(), 20, Ui.BORDER)
             setPadding(dp(20), dp(20), dp(20), dp(16))
-            layoutParams = ViewGroup.LayoutParams(dp(320), dp(420))
+            layoutParams = ViewGroup.LayoutParams(dp(320), dp(440))
         }
-        col.addView(text("Update available", 18f, Ui.TEXT, bold = true))
-        col.addView(text("NodePocket ${info.version}", 14f, Ui.GREEN_LIGHT))
+        col.addView(text("Update available", 17f, Ui.TEXT, bold = true))
+        col.addView(text("NodePocket ${info.version} is ready to install.", 13f, Ui.MUTED))
         col.addView(spacer(12))
-        val feature = text("", 15f, Ui.TEXT).apply {
+        val feature = text("", 14f, Ui.TEXT).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
             gravity = Gravity.CENTER_VERTICAL
         }
-        val dots = text("", 12f, Ui.MUTED).apply { gravity = Gravity.CENTER }
+        val dots = text("", 11f, Ui.MUTED).apply { gravity = Gravity.CENTER }
         fun showFeature() {
             feature.text = info.features[index]
             dots.text = info.features.indices.joinToString(" ") {
@@ -779,7 +1399,7 @@ class MainActivity : Activity() {
         showFeature()
         col.addView(feature)
         col.addView(dots)
-        col.addView(text("Swipe to see what's new", 12f, Ui.MUTED).apply {
+        col.addView(text("Swipe to see what's new", 11f, Ui.MUTED).apply {
             gravity = Gravity.CENTER
         })
         val progress = text("", 13f, Ui.MUTED)
@@ -789,9 +1409,24 @@ class MainActivity : Activity() {
                 onProgress = { pct -> runOnUiThread { progress.text = "Downloading… $pct%" } },
                 onError = { msg -> runOnUiThread { progress.text = msg } })
         })
-        col.addView(quietButton("Later") { dialog.dismiss() })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(quietButton("Later") { dialog.dismiss() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { rightMargin = dp(8) }
+        })
+        row.addView(quietButton("Skip this version") {
+            Updater.skipVersion(this, info.version)
+            dialog.dismiss()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        col.addView(row)
         dialog.setContentView(col)
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.show()
+    }
+
+    companion object {
+        private const val REQ_IMPORT_FOLDER = 41
     }
 }
